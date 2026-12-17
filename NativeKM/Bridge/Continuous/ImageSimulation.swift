@@ -198,13 +198,18 @@ private func runImageTrial(_ mode: ImageCase, realtime: Bool = false) throws {
             let link = try ImageMock(mode,realtime:realtime)
             mock = link
             let probe = LoginProbe(peerFirst:true,status:link.base.status)
-            let image = FixedImageLink(status:{ mode == .refused ? -1 : 0 })
+            let timeline = ImageTimeline(start:link.now, utcStart:Date(timeIntervalSince1970:1767225600))
+            let image = FixedImageLink(status:{ mode == .refused ? -1 : 0 }, timeline:timeline)
             _ = try monitor(link,dataRead:true,outStatus:{0},activityMode:true,login:probe,
                             holdAfterLogin:true,image:image,report:report)
             let elapsed = link.now - link.completedAt!
             precondition(elapsed >= 120 && (realtime || elapsed < 120.05))
             precondition(cueTime != nil && link.base.beats.writes.last! >= Int((link.completedAt! + 119)*1000))
             precondition(log.contains { $0.hasPrefix("Image observation complete seconds=120") })
+            let finalWrites = log.filter { $0.contains("event=finalWrite ") }
+            precondition(finalWrites.count == 1 && log.contains { $0.contains("event=notice utcMs=") })
+            if !realtime { precondition(finalWrites[0].hasSuffix(timeline.stamp(link.completedAt!))) }
+            precondition(log.filter { $0.hasPrefix("Image IN ") }.allSatisfy { $0.contains(" utcMs=") && $0.contains(" trialMs=") })
             if mode == .slowBatch { precondition(link.now - link.noticeAt > 150) }
             if mode == .xmlFollowup {
                 let post = log.filter { $0.hasPrefix("Image IN phase=post") }
@@ -273,6 +278,12 @@ private func runImageTrial(_ mode: ImageCase, realtime: Bool = false) throws {
 }
 
 func imageTrialTests() throws {
+    // Shared synthetic Windows fixture. Neither PC needs an actual clipboard.
+    let timeline = ImageTimeline(start:123.125, utcStart:Date(timeIntervalSince1970:1767225600))
+    precondition(timeline.stamp(125.125) == "utcMs=1767225602000 trialMs=2000")
+    precondition(timeline.stamp(125.162) == "utcMs=1767225602037 trialMs=2037")
+    precondition(timeline.stamp(126.625) == "utcMs=1767225603500 trialMs=3500")
+    print("PASS image UTC timeline +37 ms / +1500 ms")
     for mode in ImageCase.allCases {
         try runImageTrial(mode)
         print("PASS image",mode)

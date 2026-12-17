@@ -125,7 +125,8 @@ func initializedLive(login: Bool = false, duplex: Bool = false, peerFirst: Bool 
                             activityMode: true, login: probe, holdAfterLogin: holdAfterLogin,
                             fixedTextStatus: fixedText ? link.loginOutStatus : nil,
                             receiveFixedText: receiveFixedText,
-                            image: fixedImage ? FixedImageLink(status:link.loginOutStatus) : nil,
+                            image: fixedImage ? FixedImageLink(status:link.loginOutStatus,
+                                timeline:ImageTimeline(start:link.now, utcStart:Date())) : nil,
                             report: { print($0) })
         }
     }
