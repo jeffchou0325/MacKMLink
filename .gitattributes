@@ -1,0 +1,8 @@
+*.swift text eol=lf
+*.h text eol=lf
+*.sh text eol=lf
+*.zsh text eol=lf
+*.command text eol=lf
+*.cmd text eol=crlf
+*.app/** -text
+NativeKM/Bridge/TextClipboard/Windows-Test.txt -text whitespace=cr-at-eol

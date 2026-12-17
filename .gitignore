@@ -1,0 +1,14 @@
+.DS_Store
+/logs/
+*.log
+*.jsonl
+.env
+.env.*
+/NativeKM/KMLink-Windows-Diagnostics.zip
+/NativeKM/MouseCycles
+/NativeKM/MouseTrial
+/NativeKM/Probe
+/NativeKM/Bridge/Heartbeat/HeartbeatTrial
+/NativeKM/Bridge/Continuous/Heartbeat30
+/NativeKM/Bridge/TextClipboard/Sync/NativeKM Clipboard Simulator.app/
+.build/
