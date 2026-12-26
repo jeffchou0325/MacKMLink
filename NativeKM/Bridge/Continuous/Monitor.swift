@@ -39,12 +39,36 @@ private struct Hold {
 // No Pipe 2 traffic can refresh either timer.
 struct HeartbeatWatch {
     static let warning = 2000, limit = 10000
-    private var lastReceive = 0
+    private var lastReceive: Int?
+    private var lastWrite: Int?
+
+    // A count from earlier in this login is not sufficient during a later stall.
+    func fresh(at ms: Int) -> Bool {
+        guard let lastReceive, let lastWrite else { return false }
+        return !warnedIn && !warnedOut && ms-lastReceive < Self.warning && ms-lastWrite < Self.warning
+    }
+    // Ignore callbacks already seen at the block boundary. Never change the watchdog clocks.
+    func fileBeats(after boundary: Int) -> (rx: Bool, tx: Bool) {
+        ((lastReceive ?? -1) > boundary, (lastWrite ?? -1) > boundary)
+    }
+
+    // Observe the same two clocks as check(), without resetting either one.
+    func fileStallMs(at now: Int, submitted: Int?) -> Int {
+        max(now - (lastReceive ?? 0), submitted.map { now - $0 } ?? 0)
+    }
+
+    // Same relative millisecond clock as check(). Snapshot only; never refresh the watchdog.
+    func fileTiming(at now: Int, submitted: Int?) -> String {
+        func age(_ time: Int?) -> String { time.map { String(now-$0) } ?? "none" }
+        return "beatInGapMs=\(age(lastReceive)) beatOutGapMs=\(age(lastWrite)) beatPendingMs=\(age(submitted))"
+    }
+
     private var warnedIn = false, warnedOut = false
+    var fileWarnings: (Bool,Bool) { (warnedIn,warnedOut) }
 
     mutating func check(now: Int, received: Int?, submitted: Int?, written: Int?,
                         report: (String) -> Void) throws {
-        let inGap = (received ?? now) - lastReceive
+        let inGap = (received ?? now) - (lastReceive ?? 0)
         let outWait = submitted.map { (written ?? now) - $0 } ?? 0
         if inGap >= Self.warning && !warnedIn {
             report("warning pipe=4 at=\(now) silenceMs=\(inGap)")
@@ -54,8 +78,12 @@ struct HeartbeatWatch {
             report("warning pipe=3 at=\(now) writeAgeMs=\(outWait)")
             warnedOut = true
         }
-        if inGap >= Self.limit { throw MonitorFailure.receiveGap }
-        if outWait >= Self.limit { throw MonitorFailure.writeTimeout }
+        if inGap >= Self.limit || outWait >= Self.limit {
+            let stalled = inGap >= Self.warning && outWait >= Self.warning ? "both" :
+                (inGap >= Self.limit ? "receive" : "write")
+            report("Heartbeat timeout stalled=\(stalled) receiveGapMs=\(inGap) writeAgeMs=\(outWait)")
+            throw inGap >= Self.limit ? MonitorFailure.receiveGap : MonitorFailure.writeTimeout
+        }
         if let received {
             if warnedIn { report("recovered pipe=4 at=\(received)") }
             lastReceive = received
@@ -65,6 +93,7 @@ struct HeartbeatWatch {
             }
         }
         if let written {
+            lastWrite = written
             if warnedOut { report("recovered pipe=3 at=\(written)") }
             warnedOut = false
         }
@@ -158,15 +187,30 @@ private struct Trace {
     }
 }
 
+protocol ReverseTransfer: AnyObject {
+    func step(_ link: Transport, incoming: OperationSlot?, ready: Bool, report: (String)->Void) throws -> Bool
+    func finish(_ link: Transport)
+}
+extension ReverseImageLink: ReverseTransfer {}
+
 // At most one outstanding operation per pipe. Pipe 2 never refreshes heartbeat timers.
 // Inbound traffic can be spontaneous, so counts need not match.
 func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)? = nil, activityMode: Bool = false,
              login: LoginProbe? = nil, holdAfterLogin: Bool = false, fixedTextStatus: (() -> Int32)? = nil,
              receiveFixedText: Bool = false, sync: TextSyncLink? = nil, image: FixedImageLink? = nil,
+             reverseTransfer: (any ReverseTransfer)? = nil, sample: SampleFileLink? = nil,
+             simulationHeartbeat: (() -> Bool)? = nil,
              report: (String) -> Void = { _ in }) throws -> Summary {
     try validateHeartbeatPipes(link, dataRead: dataRead)
     try link.ensureVendorStopped()
     if holdAfterLogin && login?.peerFirst != true { throw TrialError.unexpectedLayout }
+    if sample != nil && (!holdAfterLogin || !dataRead || reverseTransfer != nil || image != nil ||
+                         receiveFixedText || sync != nil || fixedTextStatus != nil) {
+        throw TrialError.unexpectedLayout
+    }
+    if reverseTransfer != nil && (!holdAfterLogin || image != nil || receiveFixedText || sync != nil || fixedTextStatus != nil) {
+        throw TrialError.unexpectedLayout
+    }
     if image != nil && (!holdAfterLogin || receiveFixedText || sync != nil || fixedTextStatus != nil) {
         throw TrialError.unexpectedLayout
     }
@@ -188,16 +232,22 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
     var trace = Trace(start: link.now)
     var activity = Activity()
     var watch = HeartbeatWatch()
+    var fileHeartbeat = "observationInterrupted"
     // Allow an initial heartbeat, the full write deadline and the full reply window.
     var endMs = login?.peerFirst == true ? 75000 : (login == nil ? 30000 : (login?.duplex == true ? 55000 : 45000))
     var hold: Hold?
-    let holdLimit: TimeInterval = sync == nil ? 60 : 600
+    var holdLimit: TimeInterval = sample != nil ? SampleFileLink.limit : reverseTransfer is ReverseFileLink ? 220 : reverseTransfer != nil ? 160 : (sync == nil ? 60 : 600)
     var textWrite: OperationSlot?
     var textStarted: TimeInterval?, textCompleted: TimeInterval?
     defer {
         let end = trace.ms(link.now)
         sync?.finish(link, report: report)
+        var finalProgress: String?
+        sample?.progress("stop",now:link.now,start:trace.start,watch:watch,
+                         beatSubmitted:tx == nil || tx?.result != nil ? nil : trace.lastSubmit[3],report:{ finalProgress = $0 })
+        sample?.finish(link)
         image?.finish(link)
+        reverseTransfer?.finish(link)
         if data?.result != nil { data?.discardFrame() }
         trace.observe(textWrite, at: end, stopping: true)
         if let textWrite, textWrite.result == nil { link.cancel(1) }
@@ -209,6 +259,8 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
         if let data, data.result == nil { link.cancel(data.pipe) }
         if let rx, rx.result == nil { link.cancel(rx.pipe) }
         if let tx, tx.result == nil { link.cancel(tx.pipe) }
+        if let finalProgress { report(finalProgress) }
+        sample?.reportResult(heartbeat:fileHeartbeat,start:trace.start,report:report)
         report("Trace ms: pipe 3 OUT, pipe 4 IN")
         if dataRead {
             report("pipe 2 IN attempts=\(trace.counts[2, default: 0]) completed=\(stats.dataReads) bytes=\(stats.dataBytes) partial=\(stats.partialReads)")
@@ -228,7 +280,20 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
         var ms = trace.ms(link.now)
         trace.maxLoop = max(trace.maxLoop, ms - trace.previous)
         trace.previous = ms
-        if ms >= nextGuard && ms < endMs {
+        // File transfers keep the login/approval limits and per-operation watchdogs.
+        // After authorization, do not end an advancing stream based on its total duration.
+        let writer = sample ?? sync?.files?.sender
+        if let hold, sync?.files != nil || sample?.transferring == true || (reverseTransfer as? ReverseFileLink)?.transferring == true {
+            holdLimit = max(holdLimit,link.now-hold.start+40)
+            endMs = max(endMs,ms+40000)
+        }
+        if (sample != nil || sync?.files != nil || reverseTransfer is ReverseFileLink) && trace.lines.count >= 1024 {
+            trace.lines.forEach(report)
+            trace.lines.removeAll(keepingCapacity:true)
+        }
+        // Bring a check forward by at most half its interval, never defer a due check.
+        if ms < endMs && (ms >= nextGuard ||
+            (nextGuard - ms <= 500 && writer?.canRunPeriodicCheck(at:ms) == true)) {
             let begin = ms
             defer {
                 ms = trace.ms(link.now)
@@ -250,13 +315,30 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
         }
         var matched = false
         if let login {
-            if !receiveFixedText && sync == nil && image == nil, let data, let (_, n) = data.result {
+            if !receiveFixedText && sync == nil && image == nil && reverseTransfer == nil && sample == nil, let data, let (_, n) = data.result {
                 report("frame IN at=\(ms) bytes=\(n) \(data.frameSummary ?? "incomplete")")
                 if let kind = data.xmlKind { report("XML kind=\(kind)") }
             }
-            try watch.check(now: ms, received: rx?.callbackTime.map(trace.ms),
-                            submitted: tx == nil ? nil : trace.lastSubmit[3],
-                            written: tx?.callbackTime.map(trace.ms), report: report)
+            do {
+                let priorWarnings = watch.fileWarnings
+                try watch.check(now: ms, received: rx?.callbackTime.map(trace.ms),
+                                submitted: tx == nil ? nil : trace.lastSubmit[3],
+                                written: tx?.callbackTime.map(trace.ms), report: report)
+                if sample?.transferring == true && priorWarnings != watch.fileWarnings {
+                    sample?.progress("heartbeatChange",now:link.now,start:trace.start,watch:watch,
+                                     beatSubmitted:tx == nil || tx?.result != nil ? nil : trace.lastSubmit[3],report:report)
+                }
+            } catch {
+                let phase = hold == nil ? "beforeLogin" : "afterLogin"
+                report("Heartbeat stopped phase=\(phase) in=\(stats.received) out=\(stats.sent) dataReads=\(stats.dataReads) \(login.summary)")
+                fflush(stdout)
+                if let cause = error as? MonitorFailure, cause == .receiveGap || cause == .writeTimeout {
+                    let timeout: PostSendTimeout = cause == .receiveGap ? .receiveGap : .writeTimeout
+                    fileHeartbeat = timeout.rawValue
+                    if sample?.localWriteComplete == true { throw timeout }
+                }
+                throw error
+            }
             if let write = login.write, write.result != nil { trace.observe(write, at: ms) }
             if holdAfterLogin && data?.peerLogout == true { throw HoldFailure.peerLogout }
             if hold != nil {
@@ -281,10 +363,29 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
             }
             if let failure { throw failure }
         }
+        if let hold, let sample {
+            let age = link.now - hold.start
+            guard age < holdLimit else { throw FileStop.expired }
+            defer { sample.observeCallbacks(data:data?.callbackTime,rx:rx?.callbackTime,tx:tx?.callbackTime) }
+            if try sample.step(link, incoming:data, ready:age >= 1 && hold.sent > 0 && hold.received > 0 && watch.fresh(at:ms),
+                               start:trace.start,watch:watch,beatSubmitted:tx == nil || tx?.result != nil ? nil : trace.lastSubmit[3],
+                               report:report) {
+                try link.ensureVendorStopped()
+                fileHeartbeat = "observationEnded"
+                return stats
+            }
+        }
+        if let hold, let reverseTransfer {
+            let age = link.now - hold.start
+            guard age < holdLimit else { throw ReceiveImageError.timeout }
+            if try reverseTransfer.step(link,incoming:data,ready:age >= 2 && hold.sent > 0 && hold.received > 0 && watch.fresh(at:ms),report:report) {
+                return stats
+            }
+        }
         if let hold, let image {
             let age = link.now - hold.start
             guard image.finished != nil || age < holdLimit else { throw OfferFailure.expired }
-            if try image.step(link, incoming:data, ready:age >= 1 && hold.sent > 0 && hold.received > 0,
+            if try image.step(link, incoming:data, ready:age >= 1 && hold.sent > 0 && hold.received > 0 && watch.fresh(at:ms),
                               report:report) {
                 if let tx {
                     try tx.check()
@@ -298,7 +399,13 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
         if let hold, let sync {
             let age = link.now - hold.start
             if age < holdLimit {
-                if try !sync.step(link, incoming: data, canSend: age < holdLimit - 0.5) { return stats }
+                let clock = FileClock(start:trace.start,watch:watch,
+                                      submitted:tx == nil || tx?.result != nil ? nil : trace.lastSubmit[3],
+                                      ready:age >= 2 && hold.sent > 0 && hold.received > 0 && watch.fresh(at:ms))
+                let active = try autoreleasepool {
+                    try sync.step(link,incoming:data,canSend:age < holdLimit - 0.5,clock:clock,login:login,report:report)
+                }
+                if !active { return stats }
             } else if sync.writing { throw SyncFailure.unfinished }
         }
         if let slot = data, let (_, bytes) = slot.result {
@@ -351,7 +458,11 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
             hold = Hold(start: start, baseline: stats)
             endMs = trace.ms(start) + Int(holdLimit * 1000)
             nextReport = ms + 5000
-            if image != nil { report("Image transfer limit 60 s plus \(Int(FixedImageLink.observation)) s after final write") }
+            if sample != nil { report("Sample waiting for fresh heartbeats") }
+            else if reverseTransfer is FileNoticeProbe { report("Reverse file notice waiting for fresh heartbeats") }
+            else if reverseTransfer is ReverseFileLink { report("Reverse file waiting for fresh heartbeats") }
+            else if reverseTransfer != nil { report("Reverse image waiting for fresh heartbeats") }
+            else if image != nil { report("Image transfer limit 60 s plus \(Int(FixedImageLink.observation)) s after final write") }
             else { report("Handshake confirmed at=\(ms) " + (sync != nil ? "sync paused" : (fixedTextStatus == nil ? "starting 60 s observation" : "waiting for fresh heartbeats"))) }
             if receiveFixedText {
                 report("Ready for Windows copy")
@@ -374,7 +485,7 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
                 try link.ensureVendorStopped()
                 return stats
             }
-            if textStarted == nil && hold.sent > 0 && hold.received > 0 && link.now - hold.start >= 1 {
+            if textStarted == nil && hold.sent > 0 && hold.received > 0 && watch.fresh(at:ms) && link.now - hold.start >= 1 {
                 try link.ensureVendorStopped()
                 let rc = fixedTextStatus()
                 guard rc == 0 else { throw TrialError.usb("pipe 1 fixed text", rc) }
@@ -399,6 +510,8 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
             return stats
         }
         if ms >= nextReport {
+            sample?.progress("periodic",now:link.now,start:trace.start,watch:watch,
+                             beatSubmitted:tx == nil || tx?.result != nil ? nil : trace.lastSubmit[3],report:report)
             report("Progress \(stats)")
             if let hold { report(hold.line(stats)) }
             if activityMode { report(activity.line(ms)) }
@@ -407,8 +520,9 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
         // Match readAliveMsgDone: queue the data read before rearming heartbeat IN.
         if dataRead && stats.received > 0 && data == nil {
             let read = OperationSlot(dataRead: ())
-            if receiveFixedText || sync != nil || image != nil {
-                read.watchDownload = image != nil && hold != nil && image?.finished == nil
+            if receiveFixedText || sync != nil || image != nil || reverseTransfer != nil || sample != nil {
+                read.reverseImageRead = reverseTransfer != nil && hold != nil
+                read.watchDownload = hold != nil && (sample != nil || (image != nil && image?.finished == nil))
                 read.compareFixedText = receiveFixedText && hold != nil
                 if hold != nil { sync?.arm(read) }
                 read.classifyReply = { bytes in
@@ -418,7 +532,7 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
                 if image != nil && hold != nil { read.classifyReply = FixedImageLink.classify }
             } else if login != nil { read.classifyReply = LoginProbe.classify }
             if login?.duplex == true {
-                if fixedTextStatus == nil && !receiveFixedText && sync == nil && image == nil { read.inspectPeer = LoginProbe.inspectPeer }
+                if fixedTextStatus == nil && !receiveFixedText && sync == nil && image == nil && reverseTransfer == nil && sample == nil { read.inspectPeer = LoginProbe.inspectPeer }
                 else {
                     // Fixed text trials bypass the general XML parser.
                     read.inspectPeer = { bytes in
@@ -438,7 +552,8 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
         }
         // Reserve the final 200 ms for completion, never send after the deadline.
         var candidate = timing
-        if tx == nil && ms < endMs - 200 && candidate.due(at: ms) {
+        if tx == nil && ms < endMs - 200 && candidate.due(at: ms),
+           simulationHeartbeat?() ?? (sample ?? sync?.files?.sender)?.allowsHeartbeat(at: trace.ms(link.now)) ?? true {
             let id = stats.sent + 1
             if let outStatus {
                 let rc = trace.sample(outStatus, on: link, id: id, phase: "before")
@@ -473,7 +588,11 @@ func monitor(_ link: Transport, dataRead: Bool = false, outStatus: (() -> Int32)
             login.queued(write, at: submitted)
         }
         let begin = trace.ms(link.now)
-        link.poll()
+        if let remaining = (sample ?? sync?.files?.sender)?.pauseRemainingMs(at:begin), remaining < 20 {
+            link.poll(maxWaitMs:remaining)
+        } else {
+            link.poll()
+        }
         let duration = trace.ms(link.now) - begin
         trace.maxPoll = max(trace.maxPoll, duration)
         if duration >= 100 { trace.lines.append("poll=\(begin) duration=\(duration)") }

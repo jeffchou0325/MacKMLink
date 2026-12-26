@@ -135,6 +135,7 @@ private func runLogin(_ scenario: LoginCase, realtime: Bool = false) throws {
       catch TrialError.usb("submit 1", -1) { precondition(scenario == .submitFailed) }
       catch TrialError.usb("pipe 1 before", -1) { precondition(scenario == .stalled) }
       catch MonitorFailure.receiveGap {
+        precondition(lines.contains { $0.hasPrefix("Heartbeat stopped phase=beforeLogin ") })
         precondition((scenario == .noHeartbeat && link.beats.ms == 10000) ||
                      (scenario == .heartbeatLost && link.beats.ms == 15000))
         precondition(link.beats.writes.last! >= link.beats.ms - 400)
@@ -173,7 +174,42 @@ private func runLogin(_ scenario: LoginCase, realtime: Bool = false) throws {
     }
 }
 
+private func heartbeatRecoveryTests() throws {
+    var watch = HeartbeatWatch()
+    var lines = [String]()
+    func tick(_ now: Int, _ rx: Int?, _ submitted: Int?, _ tx: Int?) throws {
+        try watch.check(now:now,received:rx,submitted:submitted,written:tx,report:{lines.append($0)})
+    }
+    try tick(1,nil,0,1)
+    precondition(!watch.fresh(at:1))
+    watch = HeartbeatWatch()
+    try tick(1,1,1,1)
+    precondition(watch.fresh(at:2000) && !watch.fresh(at:2001))
+    // Reproduce the 2026-12-22 13:28 trace. Pipe 3 status succeeded but the write never completed.
+    try tick(2014,nil,423,nil)
+    try tick(2431,nil,423,nil)
+    try tick(10000,nil,423,nil)
+    do { try tick(10023,nil,423,nil); fatalError("missed two-way stall") }
+    catch MonitorFailure.receiveGap {
+        precondition(lines.last == "Heartbeat timeout stalled=both receiveGapMs=10022 writeAgeMs=9600")
+    }
+    watch = HeartbeatWatch()
+    try tick(100,100,90,100)
+    try tick(2200,nil,2190,2200)
+    precondition(!watch.fresh(at:2200))
+    try tick(2300,2300,nil,nil)
+    precondition(watch.fresh(at:2300))
+    try tick(4800,4800,2400,nil)
+    precondition(!watch.fresh(at:4800))
+    try tick(4900,nil,2400,4900)
+    precondition(watch.fresh(at:4900))
+    do { try tick(14900,14900,4900,nil); fatalError("missed exact timeout") }
+    catch MonitorFailure.receiveGap {}
+    print("PASS heartbeat replay, stale evidence, both directions and exact deadline")
+}
+
 func loginTests() throws {
+    try heartbeatRecoveryTests()
     for scenario in LoginCase.allCases {
         try runLogin(scenario)
         print("PASS login", scenario)

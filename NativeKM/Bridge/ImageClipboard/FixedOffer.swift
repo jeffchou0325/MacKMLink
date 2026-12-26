@@ -21,10 +21,27 @@ final class FixedOffer {
     private(set) var submitted = 0
     var waiting: Bool { advertised != nil && !responding && !closed }
 
-    init() throws {
-        let generated = try screenshot(517,257)
-        images[.macOriginal] = try generated.encoded(as:"public.tiff")
-        images[.macBitmap] = try Bitmap.encode(generated,topDown:true)
+    convenience init() throws {
+        try self.init(raster:screenshot(517,257))
+    }
+
+    init(raster generated: Raster, report: (String)->Void = { _ in }) throws {
+        var original = try generated.encoded(as:"public.tiff")
+        if original.count > Transfer.chunkSize {
+            do { original = try generated.opaqueTIFF() }
+            catch ImageProblem.size {
+                report("Image capture output=alphaRequired tiffBytes=\(original.count) limit=\(Transfer.chunkSize)")
+                throw ImageProblem.size
+            }
+            report("Image capture tiff=opaqueRGB")
+        }
+        // Windows LoadImageA needs a positive height for the tested 24-bit BMP.
+        let bitmap = try Bitmap.encode(generated,topDown:false)
+        let tiff = original.count, bmp = bitmap.count
+        let fits = tiff <= Transfer.chunkSize && bmp <= Transfer.chunkSize
+        report("Image capture output=\(fits ? "accepted" : "outputLimit") tiffBytes=\(tiff) bmpBytes=\(bmp) limit=\(Transfer.chunkSize)")
+        guard fits else { throw ImageProblem.size }
+        images = [.macOriginal:original,.macBitmap:bitmap]
         let payload = try ImageNotice.mac.command(scope:scope)
         queue = [try Fragment(serial:3,message:3,index:0,count:1,payload:payload).encoded()]
     }

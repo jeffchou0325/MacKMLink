@@ -337,7 +337,9 @@ private func runHold(_ mode: HoldCase, realtime: Bool = false) throws {
                 precondition(log.contains { $0.hasPrefix("recovered pipe=4") })
             }
         }
-    } catch MonitorFailure.receiveGap { precondition(mode == .silent) }
+    } catch MonitorFailure.receiveGap {
+        precondition(mode == .silent && log.contains { $0.hasPrefix("Heartbeat stopped phase=afterLogin ") })
+    }
       catch MonitorFailure.writeTimeout { precondition(mode == .stuck) }
       catch HoldFailure.peerLogout { precondition(mode == .logout) }
       catch HoldFailure.newLogin { precondition(mode == .newLogin) }

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 private enum ImageCase: CaseIterable {
     case xmlFollowup, followup, heartbeatLoss, slowBatch
@@ -9,6 +9,7 @@ private final class ImageMock: Transport {
     let base: DuplexMock
     let mode: ImageCase
     var now: TimeInterval { base.now }
+    var expectedScreenshot: Raster?
     var writing: OperationSlot?
     var request: [UInt8]?
     var writes = 0, requests = 0, finished = false
@@ -32,7 +33,7 @@ private final class ImageMock: Transport {
     func cancel(_ pipe: UInt8) {
         if pipe == 1 && writing != nil { writing = nil } else { base.cancel(pipe) }
     }
-    private func makeRequest(_ payload: [UInt8]) throws -> [UInt8] {
+    fileprivate func makeRequest(_ payload: [UInt8]) throws -> [UInt8] {
         // Read the generated notice like a peer; no access to the sender's object table.
         let xml = String(decoding:payload.dropFirst(5),as:UTF8.self)
         let windows = [.windowsObserved,.windowsDifference,.windowsBitmap,.windowsBoth,.windowsInvalidBatch].contains(mode)
@@ -89,7 +90,7 @@ private final class ImageMock: Transport {
             precondition(requests == 1 && p.count == 34 && p.prefix(7).elementsEqual([161,16,0,0,0,0,71]))
         } else if frame.index == 0 && p[0] == 0xa7 {
             precondition(p == [167,0,0,0,71] && chunks.count == keys.count)
-            let expected = try screenshot(517,257)
+            let expected = try expectedScreenshot ?? screenshot(517,257)
             for (i,key) in keys.enumerated() {
                 let data = chunks[UInt32(i+5)]!
                 precondition(data.prefix(13).elementsEqual([163,0,0,0,UInt8(41+i),0,0,0,1,0,0,0,1]))
@@ -97,7 +98,13 @@ private final class ImageMock: Transport {
                 precondition(data[13..<17].reduce(0){ ($0 << 8) | Int($1) } == bytes.count)
                 let image = try Raster.imageIO(bytes)
                 precondition(image == expected)
-                if key == .macBitmap { precondition(bytes.starts(with:[66,77])) }
+                if key == .macBitmap {
+                    let row = (expected.width*3+3) & ~3
+                    precondition(bytes.count == 54+row*expected.height && bytes.starts(with:[66,77]))
+                    precondition(bytes[22..<26].reversed().reduce(0){ ($0 << 8) | Int($1) } == expected.height)
+                    precondition(bytes[26..<30].elementsEqual([1,0,24,0]))
+                    if expectedScreenshot == nil { precondition(bytes.count == 398918) }
+                }
             }
             finished = true
         } else { chunks[frame.message,default:[]] += p }
@@ -175,7 +182,7 @@ private final class ImageMock: Transport {
     }
 }
 
-private func runImageTrial(_ mode: ImageCase, realtime: Bool = false) throws {
+private func runImageTrial(_ mode: ImageCase, realtime: Bool = false, capture: (FixedOffer,Raster)? = nil) throws {
     let control = MockControl(.slow)
     var mock: ImageMock?
     var log = [String]()
@@ -196,10 +203,11 @@ private func runImageTrial(_ mode: ImageCase, realtime: Bool = false) throws {
             if realtime { Thread.sleep(forTimeInterval:$0) }
         }, report:report) {
             let link = try ImageMock(mode,realtime:realtime)
+            link.expectedScreenshot = capture?.1
             mock = link
             let probe = LoginProbe(peerFirst:true,status:link.base.status)
             let timeline = ImageTimeline(start:link.now, utcStart:Date(timeIntervalSince1970:1767225600))
-            let image = FixedImageLink(status:{ mode == .refused ? -1 : 0 }, timeline:timeline)
+            let image = FixedImageLink(status:{ mode == .refused ? -1 : 0 }, timeline:timeline, prepared:capture?.0)
             _ = try monitor(link,dataRead:true,outStatus:{0},activityMode:true,login:probe,
                             holdAfterLogin:true,image:image,report:report)
             let elapsed = link.now - link.completedAt!
@@ -277,7 +285,108 @@ private func runImageTrial(_ mode: ImageCase, realtime: Bool = false) throws {
     }
 }
 
+func simulateMacScreenshot() throws {
+    for (type,mode,w,h) in [("public.png",ImageCase.windowsObserved,801,503),
+                            ("public.tiff",.windowsBoth,801,503),("public.png",.windowsBoth,2090,1292)] {
+        let expected = try screenshot(w,h)
+        let encoded = Data(try expected.encoded(as:type))
+        let item = NSPasteboardItem()
+        precondition(item.setData(encoded,forType:.init(type)))
+        let offer = try MacScreenshot.prepare(baseline:10,revision:{11},load:{
+            try MacScreenshot.read([item],boardTypes:item.types,report:{ print($0) })
+        },confirm:{ $0 == expected },report:{ print($0) })
+        try runImageTrial(mode,capture:(offer,expected))
+        precondition(offer.completed && offer.closed)
+        print("Synthetic Mac screenshot",type,"\(w)x\(h): Windows pixel match, positive 24-bit BMP, one paste cue")
+    }
+}
+
+private func screenshotInputTests() throws {
+    let fixture = try screenshot(19,41)
+    func reject(_ expected: ScreenshotFailure, _ body: () throws -> Void) throws {
+        do { try body(); preconditionFailure("unexpected screenshot acceptance") }
+        catch let failure as ScreenshotFailure { precondition(failure == expected) }
+    }
+    try reject(.timeout) {
+        _ = try MacScreenshot.prepare(baseline:1,revision:{1},load:{ fatalError() },confirm:{ _ in fatalError() })
+    }
+    try reject(.cancelled) {
+        _ = try MacScreenshot.prepare(baseline:1,revision:{2},load:{fixture},confirm:{ _ in false })
+    }
+    var revision = 2
+    try reject(.changed) {
+        _ = try MacScreenshot.prepare(baseline:1,revision:{revision},load:{revision += 1; return fixture},
+                                      confirm:{ _ in fatalError() })
+    }
+    try reject(.changed) {
+        _ = try MacScreenshot.prepare(baseline:1,revision:{revision},load:{fixture},
+                                      confirm:{ _ in revision += 1; return true })
+    }
+    let item = NSPasteboardItem()
+    let png = Data(try fixture.encoded(as:"public.png"))
+    precondition(item.setData(png,forType:.png))
+    try reject(.unsupported) { _ = try MacScreenshot.read([],boardTypes:[]) }
+    try reject(.unsupported) { _ = try MacScreenshot.read([item,item],boardTypes:[]) }
+    try reject(.unsupported) { _ = try MacScreenshot.read([item],boardTypes:[.fileURL]) }
+    for blocked in ["public.file-url","NSFilenamesPboardType","org.nspasteboard.ConcealedType",
+                    "org.nspasteboard.TransientType","NSPboardTypeSKM","public.url"] {
+        try reject(.unsupported) { _ = try MacScreenshot.select(["public.png",blocked]) }
+    }
+    try reject(.unsupported) { _ = try MacScreenshot.select(["public.utf8-plain-text"]) }
+    try reject(.unsupported) { _ = try MacScreenshot.decode(Data([1,2]),type:"public.png") }
+    try reject(.unsupported) {
+        _ = try MacScreenshot.decode(Data(try fixture.encoded(as:"public.png")),type:"public.tiff")
+    }
+    func diagnose(_ data: Data, _ type: String, _ reason: String, _ fields: String) throws {
+        var log = [String]()
+        let result: Raster?
+        do {
+            result = try MacScreenshot.decode(data,type:type,report:{ log.append($0) })
+        } catch ScreenshotFailure.tooLarge { result = nil }
+        precondition((reason == "accepted") == (result != nil))
+        precondition(log.count == 1 && log[0].contains("reason=\(reason) ") &&
+            log[0].contains("inputBytes=\(data.count) ") && log[0].contains(fields))
+        precondition(!log[0].contains("PrivateCanary"))
+        print("Synthetic",log[0])
+    }
+    try diagnose(Data(),"public.png","empty","dimensions=unknown")
+    var oversized = Data(count:Transfer.chunkSize+1)
+    oversized.replaceSubrange(0..<8,with:[73,73,42,0,255,255,255,255])
+    try diagnose(oversized,"public.tiff","inputLimit","dimensions=unknown")
+    try diagnose(oversized,"PrivateCanary","inputLimit","format=other")
+    for (w,h) in [(400,300),(800,600),(1024,600),(2048,1200),(2048,1024),(2049,1024),(2560,1440)] {
+        let n = w*h*4
+        let raster = try Raster(w,h,[UInt8](repeating:255,count:n))
+        let encoded = Data(try raster.encoded(as:"public.png"))
+        let fields = "width=\(w) height=\(h) rgbaBytes=\(n) rgbaExceedsWireLimit=\(n > Transfer.chunkSize)"
+        try diagnose(encoded,"public.png",w == 2560 ? "bmpLimit" : "accepted",fields)
+        if w == 800 {
+            for type in ["public.png","public.tiff"] {
+                var big = Data(try raster.encoded(as:type))
+                big.append(Data(count:Transfer.chunkSize+1-big.count))
+                try diagnose(big,type,"inputLimit",fields)
+            }
+        }
+        if n == Transfer.chunkSize {
+            var outputs = [String]()
+            let offer = try FixedOffer(raster:raster,report:{ outputs.append($0) })
+            defer { offer.close() }
+            precondition(outputs.contains("Image capture tiff=opaqueRGB"))
+            var alpha = raster.rgba
+            alpha[alpha.count-1] = 254
+            do {
+                _ = try FixedOffer(raster:Raster(w,h,alpha))
+                preconditionFailure("non-opaque TIFF unexpectedly accepted")
+            } catch ImageProblem.size {}
+            print("PASS opaque TIFF fallback and non-opaque rejection")
+        }
+    }
+    print("PASS screenshot input: stale, cancellation, revision race, sensitive types, invalid and oversized images")
+    try simulateMacScreenshot()
+}
+
 func imageTrialTests() throws {
+    try screenshotInputTests()
     // Shared synthetic Windows fixture. Neither PC needs an actual clipboard.
     let timeline = ImageTimeline(start:123.125, utcStart:Date(timeIntervalSince1970:1767225600))
     precondition(timeline.stamp(125.125) == "utcMs=1767225602000 trialMs=2000")
@@ -293,4 +402,9 @@ func imageTrialTests() throws {
 func simulateImageTrial() throws {
     try runImageTrial(.windowsObserved,realtime:true)
     print("Synthetic bitmap transfer only. No device or pasteboard access.")
+}
+
+
+func mixedImageRequest(_ payload: [UInt8]) throws -> [UInt8] {
+    try ImageMock(.windowsObserved,realtime:false).makeRequest(payload)
 }

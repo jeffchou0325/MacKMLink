@@ -69,7 +69,11 @@ final class FixedImageLink {
         report("Image IN phase=\(phase) \(timeline.stamp(arrival)) " + (slot.frameSummary ?? "incomplete"))
     }
 
-    init(status: @escaping () -> Int32, timeline: ImageTimeline) {
+    var syncSequence: ClipboardSequence?
+    private var prepared: FixedOffer?
+
+    init(status: @escaping () -> Int32, timeline: ImageTimeline, prepared: FixedOffer? = nil) {
+        self.prepared = prepared
         self.status = status
         self.timeline = timeline
     }
@@ -83,7 +87,8 @@ final class FixedImageLink {
         }
         if offer == nil && ready {
             try link.ensureVendorStopped()
-            offer = try FixedOffer()
+            offer = try prepared ?? FixedOffer()
+            prepared = nil
         }
         guard let offer else { return false }
         if let slot = pending, let (_,count) = slot.result {
@@ -96,6 +101,7 @@ final class FixedImageLink {
             report("Image write completed frame=\(offer.submitted) event=\(event) \(timeline.stamp(completedAt))")
         }
         if offer.completed {
+            if syncSequence != nil { return true }
             // Deliver the cue through a pipe immediately, even when stdout is block-buffered.
             report(Self.pasteReady)
             fflush(stdout)
@@ -105,13 +111,14 @@ final class FixedImageLink {
             defer { slot.discardFrame() }
             report("Download control id=\(slot.buffer[20])")
             try offer.receive(UnsafeBufferPointer(start:slot.buffer,count:slot.capacity), at:slot.callbackTime ?? link.now, report:report)
-            report("Validated fixed image request")
+            report("Validated image request")
         }
         if let packet = try offer.next(at:link.now) {
             guard pending == nil else { throw OfferFailure.invalidState }
             let rc = status()
             guard rc == 0 else { throw TrialError.usb("pipe 1 image",rc) }
             let slot = try OperationSlot(imageTrialFrame:packet)
+            syncSequence?.stamp(slot)
             try link.submit(slot)
             pending = slot
             let frame = packet.bytes
@@ -126,6 +133,8 @@ final class FixedImageLink {
     func finish(_ link: Transport) {
         if let pending, pending.result == nil { link.cancel(1) }
         pending = nil
+        prepared?.close()
+        prepared = nil
         offer?.close()
         offer = nil
     }

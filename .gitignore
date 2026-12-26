@@ -12,3 +12,4 @@
 /NativeKM/Bridge/Continuous/Heartbeat30
 /NativeKM/Bridge/TextClipboard/Sync/NativeKM Clipboard Simulator.app/
 .build/
+/Builds/.package-*/

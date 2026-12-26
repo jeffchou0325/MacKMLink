@@ -12,13 +12,55 @@ do {
         try duplexTests()
         try peerFirstTests()
         try holdTests()
+        try logoutTests()
         try fixedTextTests()
         try reverseTextTests()
         try syncTests()
+        try clipboardSyncTests()
+        try clipboardFileTests()
+        try sampleFileTests()
+        try selectedFileTests()
+        try fileHeartbeatExperimentTests()
+        try finderCopyTests()
         try imageTrialTests()
+        try reverseFileTests()
+        try reverseImageTests()
+    case ["--test-reverse-image-pasteboard"]: try testReverseImagePasteboard()
+    case ["--simulate-reverse-file"]: try reverseFileTests()
+    case ["--live-file-notice-only"]:
+        try initializedLive(login:true,duplex:true,peerFirst:true,holdAfterLogin:true,noticeOnly:true)
+    case ["--live-reverse-file-once"]:
+        try initializedLive(login:true,duplex:true,peerFirst:true,holdAfterLogin:true,receiveFile:true)
+    case ["--simulate-reverse-image"]: try simulateReverseImage()
+    case ["--live-reverse-image-once"]:
+        try initializedLive(login:true,duplex:true,peerFirst:true,holdAfterLogin:true,receiveImage:true)
+    case ["--simulate-mac-screenshot"]: try simulateMacScreenshot()
+    case ["--check-file-picker"]: try MainActor.assumeIsolated { try SelectedFile.checkPicker() }
+    case ["--simulate-finder-file"]: try finderCopyTests()
+    case ["--live-finder-url-check"]:
+        try MainActor.assumeIsolated { try FinderCopy.checkURL() }
+    case ["--simulate-file-heartbeat"]: try fileHeartbeatExperimentTests()
+    case ["--live-finder-file-once"], ["--live-finder-file-heartbeat-once"]:
+        let file = try MainActor.assumeIsolated { try FinderCopy.capture() }
+        try initializedLive(login:true,duplex:true,peerFirst:true,holdAfterLogin:true,selectedFile:file)
+    case ["--simulate-selected-file"]: try selectedFileTests()
+    case ["--live-selected-file-once"]:
+        let selected = try MainActor.assumeIsolated { try SelectedFile.choose() }
+        try initializedLive(login:true,duplex:true,peerFirst:true,holdAfterLogin:true,selectedFile:selected)
+    case ["--simulate-sample-file"]: try sampleFileTests()
+    case ["--live-sample-file-once"]:
+        try initializedLive(login:true,duplex:true,peerFirst:true,holdAfterLogin:true,sampleFile:true)
     case ["--simulate-image"]: try simulateImageTrial()
+    case ["--live-mac-screenshot-once"]:
+        let offer = try MainActor.assumeIsolated { try MacScreenshot.capture() }
+        defer { offer.close() }
+        try initializedLive(login:true,duplex:true,peerFirst:true,holdAfterLogin:true,screenshotOffer:offer)
     case ["--live-fixed-image-once"]:
         try initializedLive(login: true, duplex: true, peerFirst: true, holdAfterLogin: true, fixedImage: true)
+    case ["--simulate-clipboard-files"]: try clipboardFileTests()
+    case ["--simulate-clipboard-sync"]: try clipboardSyncTests()
+    case ["--live-clipboard-files"]: try MainActor.assumeIsolated { try runLiveTextSync(files:true) }
+    case ["--live-clipboard-sync-180s"]: try MainActor.assumeIsolated { try runLiveTextSync(images:true) }
     case ["--simulate-text-sync"]: try simulateTextSync()
     case ["--live-sync-text-180s"]: try MainActor.assumeIsolated { try runLiveTextSync() }
     case ["--simulate-reverse-text"]: try simulateReverseText()
@@ -35,6 +77,7 @@ do {
     case ["--live-login-duplex"]: try initializedLive(login: true, duplex: true)
     case ["--simulate-duplex"]: try simulateDuplex()
     case ["--live-login-once"]: try initializedLive(login: true)
+    case ["--simulate-logout"]: try logoutTests()
     case ["--simulate-login"]: try simulateLogin()
     case ["--simulate-init-30s"]: try simulateInitialization()
     case ["--live-heartbeat-init-30s"]: try initializedLive()
@@ -81,6 +124,9 @@ do {
         print("30 s bidirectional USB traffic observed. No login attempted.")
     default: print("Invalid arguments. No device access."); exit(2)
     }
+} catch let timeout as PostSendTimeout {
+    print("Selected file Mac 寫入完成，Windows 貼上待確認。後續心跳逾時，已停止監測。",timeout.rawValue)
+    exit(PostSendTimeout.exitStatus)
 } catch {
     print("Stopped:", error)
     exit(1)

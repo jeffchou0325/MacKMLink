@@ -26,12 +26,31 @@ struct Raster: Equatable {
     }
 
     func encoded(as type: String) throws -> [UInt8] {
+        try encodePixels(Data(rgba),channels:4,type:type)
+    }
+
+    // Preserve every color sample. A non-opaque alpha channel must never be dropped.
+    func opaqueTIFF() throws -> [UInt8] {
+        var rgb = Data(count:width*height*3)
+        try rgb.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+            for i in 0..<(width*height) {
+                guard rgba[i*4+3] == 255 else { throw ImageProblem.size }
+                out[i*3] = rgba[i*4]
+                out[i*3+1] = rgba[i*4+1]
+                out[i*3+2] = rgba[i*4+2]
+            }
+        }
+        return try encodePixels(rgb,channels:3,type:"public.tiff")
+    }
+
+    private func encodePixels(_ pixels: Data, channels: Int, type: String) throws -> [UInt8] {
+        let alpha: CGImageAlphaInfo = channels == 3 ? .none : .last
         let data = NSMutableData()
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let source = CGDataProvider(data: Data(rgba) as CFData),
+              let source = CGDataProvider(data: pixels as CFData),
               let image = CGImage(width: width, height: height, bitsPerComponent: 8,
-                 bitsPerPixel: 32, bytesPerRow: width*4, space: space,
-                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                 bitsPerPixel: channels*8, bytesPerRow: width*channels, space: space,
+                 bitmapInfo: CGBitmapInfo(rawValue: alpha.rawValue),
                  provider: source, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
               let sink = CGImageDestinationCreateWithData(data, type as CFString, 1, nil)
         else { throw ImageProblem.converter }
@@ -40,7 +59,7 @@ struct Raster: Equatable {
         return Array(data as Data)
     }
 
-    // Independent decoder for generated PNG, TIFF and BMP fixtures only.
+    // Decode generated fixtures or size-checked PNG/TIFF input from MacScreenshot.
     static func imageIO(_ bytes: [UInt8]) throws -> Raster {
         guard let source = CGImageSourceCreateWithData(Data(bytes) as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
@@ -103,27 +122,79 @@ enum Bitmap {
         return result
     }
 
-    static func decode(_ bytes: [UInt8]) throws -> Raster {
+    static func decode(_ bytes: [UInt8], allowWindowsScreenshotTail: Bool = false, report: (String)->Void = { _ in }) throws -> Raster {
         let base = bytes.starts(with:[0x42,0x4d]) ? 14 : 0
         let start = base+40
-        guard bytes.count >= start else { throw ImageProblem.truncated }
+        let kind = base == 0 ? "DIB" : "BMP"
+        guard bytes.count >= start else {
+            report("bitmap reason=shortHeader kind=\(kind) bytes=\(bytes.count)")
+            throw ImageProblem.truncated
+        }
         func get(_ offset: Int, count: Int = 4) -> Int {
             var n = 0
             for j in 0..<count { n |= Int(bytes[offset+j]) << (8*j) }
             return n
         }
-        if base != 0 {
-            guard get(2) == bytes.count, get(10) == start else { throw ImageProblem.header }
-        }
+        let dib = get(base), offset = base == 0 ? start : get(10)
         let width = get(base+4)
         let signedHeight = Int(Int32(truncatingIfNeeded: get(base+8)))
         let h = abs(signedHeight)
-        try Raster.validate(width,h)
-        let bits = get(base+14, count: 2)
-        guard get(base) == 40, get(base+12, count: 2) == 1, bits == 24 || bits == 32,
-              get(base+16) == 0, get(base+32) == 0 else { throw ImageProblem.format }
+        let planes = get(base+12,count:2), bits = get(base+14,count:2)
+        let compression = get(base+16), imageSize = get(base+20), colors = get(base+32)
+
+        // Summarize only known header fields. Never dump a palette, profile or sample pixels.
+        func diagnose(_ reason: StaticString, detail: String = "") {
+            var line = "bitmap reason=\(reason) kind=\(kind) bytes=\(bytes.count)"
+            if base != 0 { line += " fileSize=\(get(2)) offset=\(offset)" }
+            guard [40,52,56,108,124].contains(dib) else {
+                report(line + " dib=other")
+                return
+            }
+            line += " dib=\(dib) width=\(width) height=\(signedHeight) planes=\(planes) bpp=\(bits)"
+            line += " compression=\(compression) imageSize=\(imageSize) colors=\(colors)"
+            if base != 0 && offset >= base+dib && offset <= bytes.count &&
+                (1...8192).contains(width) && (1...8192).contains(h) && [16,24,32].contains(bits) {
+                let stride = ((width*bits+31)/32)*4
+                line += " stride=\(stride) rowsFit=\(bytes.count-offset == stride*h)"
+            }
+            if base != 0 && (compression == 3 || compression == 6) &&
+                offset >= base+52 && offset <= bytes.count {
+                let rgb = get(base+40) == 0xff0000 && get(base+44) == 0xff00 && get(base+48) == 0xff
+                line += " rgb888=\(rgb)"
+                if offset >= base+56 && (dib >= 56 || compression == 6) {
+                    let alpha = get(base+52)
+                    line += " alpha=\(alpha == 0 ? "none" : (alpha == 0xff000000 ? "highByte" : "other"))"
+                }
+            }
+            report(line + detail)
+        }
+        if base != 0 && get(2) != bytes.count { diagnose("fileSize"); throw ImageProblem.header }
+        guard offset == start else { diagnose("pixelOffset"); throw ImageProblem.header }
+        do { try Raster.validate(width,h) }
+        catch { diagnose("dimensions"); throw error }
+        guard dib == 40 else { diagnose("dibSize"); throw ImageProblem.format }
+        guard planes == 1 else { diagnose("planes"); throw ImageProblem.format }
+        guard bits == 24 || bits == 32 else { diagnose("bitDepth"); throw ImageProblem.format }
+        guard compression == 0 else { diagnose("compression"); throw ImageProblem.format }
+        guard colors == 0 else { diagnose("palette"); throw ImageProblem.format }
         let step = bits/8, row = (width*step + 3) & ~3
-        guard bytes.count == start+row*h, [0,row*h].contains(get(base+20)) else { throw ImageProblem.truncated }
+        let pixelEnd = start + row*h
+        // Only the reverse Windows screenshot path opts in. The row loop below
+        // reads exactly the declared raster and never interprets the trailing bytes.
+        let ignoreTail = allowWindowsScreenshotTail && base == 14 && bits == 32 &&
+            signedHeight > 0 && imageSize == row*h && bytes.count == pixelEnd+4
+        guard bytes.count == pixelEnd || ignoreTail else {
+            let delta = bytes.count - pixelEnd
+            var detail = " pixelEnd=\(pixelEnd) delta=\(delta)"
+            // Only classify the four bytes outside a corroborated BMP pixel range.
+            if base != 0 && bits == 32 && imageSize == row*h && delta == 4 {
+                detail += " tail4Zero=\(bytes[pixelEnd...].allSatisfy { $0 == 0 })"
+            }
+            diagnose("pixelLength",detail:detail)
+            throw ImageProblem.truncated
+        }
+        guard [0,row*h].contains(imageSize) else { diagnose("imageSize"); throw ImageProblem.truncated }
+        diagnose("accepted",detail:ignoreTail ? " ignoredTailBytes=4" : "")
         var pixels = [UInt8](repeating: 255, count: width*h*4)
         for y in 0..<h {
             let src = start + (signedHeight < 0 ? y : h-1-y)*row

@@ -48,8 +48,13 @@ enum ImageNotice: Equatable {
 
     static func parse(_ frame: [UInt8], scope: UUID? = nil) throws -> Self {
         let part = try Fragment.parse(frame)
-        let bytes = part.payload
-        guard part.count == 1, bytes.count > 5, bytes[0] == 0x39,
+        guard part.count == 1 else { throw ImageProblem.notice }
+        let values = try fields(part.payload)
+        return try validate(values, scope:scope)
+    }
+
+    static func fields(_ bytes: [UInt8], limit: Int = 256) throws -> [String:String] {
+        guard bytes.count > 5, bytes[0] == 0x39,
               let body = String(validating: bytes.dropFirst(5), as: UTF8.self) else { throw ImageProblem.notice }
         let length = readBig(bytes,1)
         guard length == bytes.count-5 || length.byteSwapped == bytes.count-5 else { throw ImageProblem.notice }
@@ -76,7 +81,7 @@ enum ImageNotice: Equatable {
                     else { throw ImageProblem.notice }
                     try take("<\(key)>")
                     let value = rest.prefix { $0 != "<" }
-                    guard value.utf8.count <= 256 else { throw ImageProblem.notice }
+                    guard value.utf8.count <= limit else { throw ImageProblem.notice }
                     values[key] = String(value)
                     rest = rest.dropFirst(value.count)
                     try take("</\(key)>")
@@ -86,6 +91,10 @@ enum ImageNotice: Equatable {
         }
         try take("</OTIMSG></ExtraXmlParam>")
         guard rest.isEmpty else { throw ImageProblem.notice }
+        return values
+    }
+
+    private static func validate(_ values: [String:String], scope: UUID?) throws -> Self {
         let source: Self
         switch values["CB_Format_Type"] {
         case "Apple TIFF Format":
@@ -121,6 +130,10 @@ enum Transfer {
     }
 
     static func encode(_ bytes: [UInt8], key: ImageKey, fileID: UInt32? = nil, firstSerial: UInt32 = 1, firstMessage: UInt32 = 1) throws -> [[UInt8]] {
+        try encodeFile(bytes, fileID: fileID ?? key.rawValue, firstSerial: firstSerial, firstMessage: firstMessage)
+    }
+
+    static func encodeFile(_ bytes: [UInt8], fileID: UInt32, firstSerial: UInt32, firstMessage: UInt32) throws -> [[UInt8]] {
         guard (1...limit).contains(bytes.count) else { throw ImageProblem.size }
         let total = (bytes.count+chunkSize-1)/chunkSize
         guard firstSerial != 0, firstMessage != 0, firstSerial <= UInt32.max - 132,
@@ -128,7 +141,7 @@ enum Transfer {
         var frames = [[UInt8]]()
         for i in 0..<total {
             let begin = i*chunkSize, end = min(bytes.count,begin+chunkSize)
-            var command = [UInt8(0xa3)] + big(fileID ?? key.rawValue)
+            var command = [UInt8(0xa3)] + big(fileID)
             command += big(UInt32(total)) + big(UInt32(i+1)) + big(UInt32(end-begin))
             command += bytes[begin..<end]
             let capacity = Fragment.capacity

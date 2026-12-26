@@ -111,5 +111,8 @@ private struct USBTransport: HeartbeatUSB {
         if rc != 0 { token.release(); throw TrialError.usb("submit \(op.pipe)", rc) }
     }
     func poll() { CFRunLoopRunInMode(.defaultMode, 0.02, true) }
+    func poll(maxWaitMs: Int) {
+        CFRunLoopRunInMode(.defaultMode, Double(max(0,min(20,maxWaitMs))) / 1000, true)
+    }
     func cancel(_ pipe: UInt8) { _ = api.AbortPipe(ref, pipe) }
 }

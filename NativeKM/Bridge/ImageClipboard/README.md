@@ -43,7 +43,7 @@
 
 ### 重現
 
-- 本目錄 `./build.sh` 共 743 項離線檢查，含原有 115 項、177 項通知與拒收等檢查，166 項 Windows 格式檢查、153 項代號差異檢查及 132 項 XML 檢查。
+- 本目錄 `./build.sh` 共 751 項離線檢查，含原有 115 項、177 項通知與拒收等檢查，174 項 Windows 格式檢查、153 項代號差異檢查及 132 項 XML 檢查。
 - ../Continuous 執行 `./build.sh` 包含 22 個固定圖片情境；`./Heartbeat30 --simulate-image` 可觀察完整模擬握手和 BMP 下載。BMP、TIFF、同批兩種格式均由模擬接收端重組並逐像素比對。其他情境涵蓋登入拒絕、未要求下載、Pipe 不可用、混合非法要求、省略目的欄位、小端序數值、重播、取消、短寫、寫入逾時。
 - 離線驗證階段未測實機。必須另經使用者同意才在 ../Continuous 執行 `zsh -f image-trial.zsh --live-fixed-image-once`。這個模式不讀寫 Mac 系統剪貼簿，Windows 原廠程式可能覆蓋 Windows 剪貼簿、產生暫存檔或同步至歷程。請先保留需要的內容，開啟空白小畫家，停止其他傳檔。Windows 實際貼上正確圖片才能判定實機成功。
 
@@ -110,3 +110,21 @@ FixedOffer.matchEntry 僅對小端序的 macBitmap 增加一種精確比對。�
 新版本在 0xA7 完整寫入回呼後立即輸出一次 `IMAGE_PASTE_READY seconds=120` 並刷新標準輸出。提示代表 Mac 寫入完成，Windows 仍需驗證。從該回呼起保持心跳和唯讀診斷 120 秒。若傳輸未完成不提示，若心跳逾時或裝置中斷則仍會提前停止。連線結束才交還原廠程式。測試時請在收到提示後立刻用 Windows 本機鍵盤或滑鼠在空白小畫家貼上，不用等原廠程式恢復。
 
 在 ../Continuous 使用 `zsh -f image-trial.zsh --simulate-image` 可驗證時間與輸出順序，不會連接 USB、發送系統通知、啟停原廠程式或讀寫剪貼簿。
+
+## 2026-12-18 Mac 傳往 Windows 的正高度 BMP
+
+依 [IMG-J04 離線分析](OfflineHeader/README.md)，固定圖傳送與離線 Mac 模擬都改用 `Bitmap.encode(topDown:false)`。517×257 的 24 位元 BMP 使用高度 +257，像素從最下列開始儲存，每列 1552 bytes（含 1 byte 填充），檔案大小 398918 bytes。反向 Windows DIB 與 TIFF 原圖不變。未改動登入、心跳、XML、代號驗證、下載命令與 120 秒觀察。
+
+`./build.sh` 的 winExact 測例從 FixedOffer 取得兩個資料框，核對高度、planes、bpp、其餘標頭及每列含填充的位元組，再以 Bitmap.decode 和 ImageIO 逐像素比對。另檢查 0xA1、0xA7 與總框數。Continuous 模擬端也檢查重組後的正高度。離線結果無法證明 Windows 實際貼上成功，實機須另行取得確認。
+
+## 2026-12-18 IMG-J05B 正高度固定圖實測
+
+上一輪 IMG-J05 未傳圖，不計入結果。本輪本機紀錄 `logs/fixed-image-20261218-082023-cKMbx6` 顯示 Windows 下載一筆 BMP，Mac 共寫入 5 框，最後一框完成於 00:20:42.044 UTC。心跳警告均恢復，完成 120 秒觀察，控制介面關閉成功。測試腳本確認原廠 KMLink 重新接手。
+
+[Windows 端回報](https://github.com/jeffchou0325/MacKMLink/issues/7#issuecomment-7825633633)於 00:20:42.139 UTC 觀察到 SmartData 持有剪貼簿，CF_BITMAP、CF_DIB 與 CF_DIBV5 可用，未見 PNG。兩機時鐘未校正，95 ms 差值不代表傳輸延遲。連線期間小畫家貼上一次，選取區 517×257，色塊、漸層及方向符合預覽。此結果支持保留正高度與反轉列序。僅驗證單次固定圖，不涵蓋任意截圖、PowerPoint、反向圖片或長期穩定度。
+
+## 2026-12-18 IMG-J06 PowerPoint 實測
+
+本機紀錄 `logs/fixed-image-20261218-082833-bSLt8e` 顯示同一張 517×257 正高度 BMP 傳送一次，最後一框於 00:28:50.096 UTC 完成。初期心跳警告均恢復，後續觀察滿 120 秒，控制介面正常關閉，腳本確認原廠 KMLink 接手。
+
+[Windows 回報](https://github.com/jeffchou0325/MacKMLink/issues/7#issuecomment-7825782353)於 00:28:50.187 UTC 觀察到 SmartData 持有剪貼簿，CF_BITMAP、CF_DIB、CF_DIBV5 可用，未見 PNG。兩機時鐘未校正。連線中在空白 PowerPoint 投影片貼上一次，出現可選取的 13.68 × 6.8 公分圖片，色塊、漸層和方向符合預覽。簡報未存檔。工具仍顯示小畫家提示，本輪以 Windows 的 PowerPoint 操作回報為準。尚未驗證任意截圖、反向圖片或連續同步。

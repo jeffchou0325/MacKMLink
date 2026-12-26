@@ -17,7 +17,13 @@ final class SyncEndpoint {
     private let port: TextPort
     private(set) var generation: UInt64 = 0
     private(set) var enabled = false
-    private var observed: UInt64 = 0
+    private(set) var observed: UInt64 = 0
+
+    // A sibling image transfer published to the same port. Its revision is not a local copy.
+    func observeImageWrite(_ revision: UInt64) {
+        observed = revision
+        last = nil
+    }
     private var key: SymmetricKey?
     private var last: HMAC<SHA256>.MAC?
     private var applying = false
@@ -65,20 +71,30 @@ final class SyncEndpoint {
         }
     }
 
-    func receive(_ frame: [UInt8], generation token: UInt64) -> SyncResult {
+    func receive(_ frame: [UInt8], generation token: UInt64, diagnostic d: TextReceiveDiagnostic? = nil) -> SyncResult {
+        d?.reason = "paused"
         guard enabled, let key else { return .paused }
+        d?.reason = "stale"
         guard token == generation else { return .stale }
+        d?.reason = "localChange"
         guard !applying, port.revision == observed else { return .conflict }
-        guard let text = try? PlainText.decode(frame), !text.isEmpty,
-              let payload = try? PlainText.command(text) else { return .skipped }
+        guard let text = try? PlainText.decode(frame,diagnostic:d) else { return .skipped }
+        d?.reason = "emptyText"
+        guard !text.isEmpty else { return .skipped }
+        d?.reason = "reencode"
+        guard let payload = try? PlainText.command(text) else { return .skipped }
         let digest = HMAC<SHA256>.authenticationCode(for: payload, using: key)
+        d?.reason = "duplicate"
         guard digest != last else { return .duplicate }
+        d?.reason = "replaceFailed"
         applying = true
         defer { applying = false }
         guard let revision = port.replace(text, ifRevision: observed) else { return .conflict }
+        d?.reason = "stale"
         guard generation == token else { return .stale }
         observed = revision
         last = digest
+        d?.reason = "written"
         return .applied
     }
 }

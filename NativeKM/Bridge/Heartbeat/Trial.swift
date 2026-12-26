@@ -16,8 +16,14 @@ protocol Transport {
     func layout() throws -> [Pipe]
     func submit(_ operation: OperationSlot) throws
     func poll()
+    func poll(maxWaitMs: Int)
     func cancel(_ pipe: UInt8)
     var now: TimeInterval { get }
+}
+
+extension Transport {
+    // Existing simulations without a file-pause clock keep their normal poll.
+    func poll(maxWaitMs: Int) { poll() }
 }
 
 final class OperationSlot {
@@ -33,6 +39,8 @@ final class OperationSlot {
     private(set) var loginResult: UInt8?
     var compareFixedText = false
     var watchDownload = false
+    var reverseImageRead = false
+    var mixedClipboardRead = false
     private(set) var downloadReady = false
     // A completed sync frame may be consumed once by the enclosing poll loop.
     var syncGeneration: (() -> UInt64?)?
@@ -62,13 +70,14 @@ final class OperationSlot {
                         xmlKind = peer.xml
                     }
                 }
-                if status == 0 && length == capacity && buffer[20] == 0x39 {
+                if status == 0 && length == capacity && (mixedClipboardRead || buffer[20] == 0x39) {
                     receivedGeneration = syncGeneration?()
                 }
-                if watchDownload && status == 0 && length == capacity {
+                if (watchDownload || (mixedClipboardRead && receivedGeneration != nil)) && status == 0 && length == capacity {
                     downloadReady = [0x10,0x11,0x0f,0x0b].contains(buffer[20])
                 }
-                if receivedGeneration == nil && !downloadReady { discardFrame() }
+                if receivedGeneration == nil && !downloadReady &&
+                   !(reverseImageRead && status == 0 && length == capacity) { discardFrame() }
             } else if pipe == 1 && result != nil {
                 discardFrame()
             }
@@ -105,6 +114,50 @@ final class OperationSlot {
         buffer.initialize(from: frame, count: capacity)
     }
     #if IMAGE_TRIAL
+    // Only SessionLogout can construct the fixed logout packet.
+    init(logout packet: LogoutPacket) {
+        pipe = 1
+        capacity = Fragment.frameSize
+        buffer = .allocate(capacity:capacity)
+        buffer.initialize(from:packet.bytes,count:capacity)
+    }
+
+    init(selected packet: SampleFileLink.SelectedPacket) {
+        pipe = 1
+        capacity = Fragment.frameSize
+        buffer = .allocate(capacity:capacity)
+        buffer.initialize(from:packet.bytes,count:capacity)
+    }
+
+    init(sample packet: SampleFileLink.Packet) throws {
+        let part = try Fragment.parse(packet.bytes)
+        guard part.count == 1, (3...6).contains(part.serial), part.message == part.serial,
+              part.payload[0] == [UInt8(0x39),0xa1,0xa3,0xa7][Int(part.serial)-3]
+        else { throw TrialError.unexpectedLayout }
+        if part.serial == 5 {
+            guard part.payload.count == 43, part.payload.dropFirst(17).elementsEqual(SampleText.small.bytes)
+            else { throw TrialError.unexpectedLayout }
+        }
+        pipe = 1
+        capacity = Fragment.frameSize
+        buffer = .allocate(capacity:capacity)
+        buffer.initialize(from:packet.bytes,count:capacity)
+    }
+
+    init(reverseFile request: ReverseFileLink.Request) {
+        pipe = 1
+        capacity = Fragment.frameSize
+        buffer = .allocate(capacity:capacity)
+        buffer.initialize(from:request.bytes,count:capacity)
+    }
+
+    init(reverseImageRequest request: ReverseImageLink.Request) {
+        pipe = 1
+        capacity = Fragment.frameSize
+        buffer = .allocate(capacity:capacity)
+        buffer.initialize(from:request.bytes, count:capacity)
+    }
+
     init(imageTrialFrame packet: FixedOffer.Packet) throws {
         let frame = packet.bytes
         let part = try Fragment.parse(frame)
@@ -117,6 +170,32 @@ final class OperationSlot {
         buffer.initialize(from: frame, count: capacity)
     }
     #endif
+    #if NATIVEKM_W5
+    init(fileFrame packet: FileFrame) {
+        pipe = 1
+        capacity = packet.bytes.count
+        buffer = .allocate(capacity:capacity)
+        buffer.initialize(from:packet.bytes,count:capacity)
+    }
+    #endif
+    #if NATIVEKM_W4
+    init(clipFrame packet: ClipFrame) {
+        pipe = 1
+        capacity = Fragment.frameSize
+        buffer = .allocate(capacity:capacity)
+        buffer.initialize(from:packet.bytes,count:capacity)
+    }
+    #endif
+    #if NATIVEKM_W2
+    init(nativeControl packet: NativeControl) {
+        pipe = 1
+        capacity = Fragment.frameSize
+        buffer = .allocate(capacity:capacity)
+        buffer.initialize(from:packet.bytes,count:capacity)
+    }
+    #endif
+    static let loginName = "NativeKM-Test"
+
     // Two fixed Pipe 1 frames. Never reflect peer data into the response.
     init(testLogin: Void, acceptingPeer: Bool = false, peerFirst: Bool = false) throws {
         let id: UInt32 = acceptingPeer == peerFirst ? 1 : 2
@@ -130,7 +209,7 @@ final class OperationSlot {
             body += [UInt8](repeating: 0, count: 10)
             payload = body
         } else {
-            payload = try Login(os: 0x10, codePage: 0, name: "NativeKM-Test").encoded()
+            payload = try Login(os: 0x10, codePage: 0, name: Self.loginName).encoded()
         }
         let frame = try Fragment(serial: id, message: id, index: 0, count: 1, payload: payload).encoded()
         pipe = 1
