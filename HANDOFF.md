@@ -1,8 +1,31 @@
 # MacKMLink 交接｜2026-12-18 14:21 台北時間
 
-## 目前研發測試環境（2026-12-26）
+## 目前研發測試環境（2026-12-27）
 
-- [W6 雙端常駐](NativeKM/Windows/WinUSB/README.md#W6-雙端常駐) 測試包統一放在專案根目錄的 `Builds/`，`Builds/Latest` 指向最近打包版本。2026-12-26 目前為 `NativeKM-W6-64815383A4`，另存 Mac-App.zip，本機安裝位置為 ~/Applications/NativeKM.app，最後檢查 Dock 未見該項目。Windows 雙擊 NativeKM.exe。兩端均已退出。禁止自動套用登入設定、異動登錄檔、修改原廠、重置、斷電和安裝驅動。W6 本輪一般使用者暫時排程及合成資料測試已結束，勿視為往後常設授權。
+- 2026-12-27T23:02:33+0800 僅 Mac 已正式部署 7.0.11（NativeKM-W7-9380806A74-051D489474），以 NativeKM Local Code Signing 固定簽章，7.0.10 備份保留，Dock 驗證成功，Windows 未更新。正式 App --input-check 回報 granted，正常重開後程序 58387 已連線且 ListenEvent authValue=2。2026-12-27T23:05:44+0800 本人實測確認「都成功了，Caps Lock 短按切換中英文、長按切換大小寫都正常，單按 Shift 也不會切換輸入法。」記錄 NativeKM/Windows/WinUSB/.build/release711。
+
+- 22:04:50 正式部署 7.0.10，Builds/Latest → NativeKM-W7-9380806A74，Mac 核心 A5CCDED414，Windows 9380806A74（保留實測 EXE，未內嵌版本號，核對完整 SHA-256）。Mac 服務 1 筆，Windows 系統匣已確認連線、允許瀏覽及傳入已勾選，顯示註冊右鍵選單操作。未替本人註冊 Windows 選單。7.0.9 備份、Dock、捷徑及隔離已核對，臨時排程和輔助程式 0，授權用畢。NativeKM/Windows/WinUSB/.build/release710/ 的 pack.log、deployment.log、final.log 為依據。實測版來源對照為 .build/finder-fix/candidate，原 .build/pair 的 Mac 來源已過時。以下為舊版歷史。
+
+- 12:33:32 本人選「Ａ」，已將 7.0.8（5688DEED99）部署至 Mac 與 darkroom-win。核對簽章、SHA256SUMS、Dock、Windows 捷徑、7.0.7 備份、程序與 KM 正在控制 Mac。臨時排程 0，隔離維持，換版授權已用畢。Finder 右鍵「服務 → 傳送到 Windows…」須先由 Windows 系統匣允許本次連線，斷線後需重新勾選。換版前同核心實機驗收 16777233 bytes 合成檔 SHA-256 相符，同名拒收、撤權拒絕瀏覽。正式部署後未再傳檔。
+
+- 00:50:27 經本人「允許，部署兩端並恢復連線」，7.0.7（5FCA96C5F9）正式部署至 Mac 和 darkroom-win。已核對四包 SHA-256、Mac 簽章、Dock、Windows 桌面捷徑、執行檔及 7.0.6 備份。KM 正在控制 Mac，Windows 安裝位置程序 1，臨時排程 0，兩筆舊暫存仍在，Explorer PID 3712 未換，網路隔離維持。未重傳原檔，實際使用者檔案待驗收。此次換版授權已用畢。
+
+- 00:39:28 本人選 A，解除現場保留僅供本輪實測。候選 5FCA96C5F9 同一條實體 USB 連線，Mac Finder 複製兩個不同的合成檔、模擬 F1 和經 HID 轉送 Ctrl+V，Windows 桌面先後寫入 16777233 和 8388637 bytes，逐位元組核對相符，兩端均觀察到進度，桌面焦點保留。記錄 NativeKM/Windows/WinUSB/.build/twice-003759.log。按約定正常退出測試程序並恢復已安裝的 7.0.6（4650FE247F），Mac KM 顯示正在控制 Mac。兩端桌面測試檔及 Windows 暫時排程 0，Explorer PID 3712 未換，兩筆舊暫存仍在，無硬體重置或原檔重傳。當時的測試授權已用畢，換版另獲授權。
+
+- **歷史故障紀錄**。本人先前要求「先保留故障現場，不要重啟程式、重置 USB 或重傳檔案」。7.0.6 仍在執行，使用者確認首筆成功但未見進度，第二筆游標轉圈。Windows 兩筆暫存 23:58:12、23:58:59，首筆桌面同名同大小，第二筆暫存已改名但桌面查無同名目的檔。Explorer 操作視窗可回應，等待鏈沒有循環，無法斷定內部卡住原因。暫時唯讀及預覽排程已用畢移除。
+- 候選 5FCA96C5F9（WinUSB/.build/commit-flow-001049.log），Windows 改為在經核對的本機目的地私有暫存、驗證並同磁碟無覆寫改名，取消模擬第二次 Ctrl+V。連續兩筆、同名保護、無效名稱、部分檔清理離線通過。獨立 Preview 兩筆可見且焦點不變（.build/preview-001515.log）。後續實機驗收與正式部署見本節上方。未改舊版暫存、Dock 或捷徑。
+
+- 2026-12-26 23:51:56 雙端已部署 7.0.6 NativeKM-W7-4650FE247F。7.0.5 本人一輪傳輸中切換或剪貼簿變動而中止，另一輪 Finder 拒收 source。7.0.6 新增 Finder 在前景時先核對新版本、F1 再核對同一檔案與雙路徑，區分剪貼簿與控制權變更。KM 百分比及進度條，Windows 不搶焦點的進度視窗。本人指出測試版文字裁切，已調整外框與字型量測並查看實際截圖 .build/progress-90faeab4.png。WinUSB/.build/bar-drift-234904.log 實體 USB 合成 16777233 bytes，透過 Finder 選取桌面合成檔按 ⌘C，F1 後刻意變更狀態時間，點 Windows 桌面空白處，從 Mac 經 HID 送 Ctrl+V，雙端進度、焦點與位元組比對通過。.build/progress-usb-235051.log 通過雙向隔離測試。部署後已恢復連線，暫時排程及桌面測試檔歸零，待本人實際檔案確認。傳輸進行時不要要求使用者切回。
+- 2026-12-26 23:32:24 Mac 7.0.5 和 Windows 7.0.4 均已部署，Latest = NativeKM-W7-68EF5BC1F3-5875ACF1B4。原先一次未收到要求的原因未完全重現。本輪本人按鍵時焦點、Ctrl+V、貼上要求均成功，Mac 拒絕 fileStatusTime（.build/manual-231653.log）。修正來源保留、時間變動時的快照逐框比對及 Windows 註冊時機。7.0.4 初次部署又遇來源建立中時間變動，補到 Mac 7.0.5。正式雙端 Finder 合成檔 ⌘C、F1、控制鍵經 USB 送至桌面，刻意變更 ctime 後逐位元組核對通過（.build/installed-drift-233121.log）。舊版備份、捷徑雜湊、網路隔離驗證，臨時排程 0。選單提示 Caps Lock 偵測不可用，未重測實體 Caps Lock。
+- 2026-12-26 23:00 Mac 單端更新至 7.0.3 診斷版 21CC72E22B-C34462B26D，Windows 保留 7.0.2。本人實測 7.0.2 僅 Mac → Windows 再次無反應，沒有系統權限提示。經授權對單筆剪貼簿資料做本機驗證，雙路徑、檔名與屬性通過，未讀取內容，未追溯當時前景和權限。此授權已用完。
+- 2026-12-26 22:50:02 雙端已更新並執行 7.0.2 / 21CC72E22B。本人回報前版雙向文字與圖片成功，桌面到桌面單檔失敗。修正 Windows 系統桌面焦點及選取比對、Mac 桌面身分和排他複製。WinUSB/.build/desk-mac-224420.log 與 desk-win-224815.log 各驗證 1048593 bytes 合成檔與落地內容，前者實際由 Windows 桌面 Ctrl+C，後者使用 Mac 桌面檔合成 fileURL。工具使用有輔助使用權限的測試程序。正式 App 的權限、Finder ⌘C 和使用者實際操作仍待確認。舊版備份與捷徑核對，測試排程 0。Mac 桌面測試時 Finder 視窗已最小化。建立後立即複製有一次中止，等待測試來源穩定後成功。保留每框驗證，沒有調整系統設定。
+- 2026-12-26 Mac 7.0.1 當時切換至 `4850EEA6C9-74D5FFF317`，Windows 仍為 4850EEA6C9。舊程式經 exec 時 ControlCenter 記錄 mismatched pid version。改為直接執行 App 主程式後，實際畫面可見鍵盤和 KM，AXHelp 正在控制 Mac。未重置 USB。
+- W7 選單列版 `4850EEA6C9` 以 Mac 選單列取代常駐控制窗。2026-12-26 建置與 --status-check 通過。實體 USB 以合成 F1 驗證無啟動控制窗、切換與返回，並由選單退出。見 WinUSB/.build/menu-build-214830.log 和 menu-f1-215301.log。先前兩輪工具找不到彈出選單退出按鈕，已改用選單列的輔助使用元素及按鈕核對。2026-12-26 已部署至 Builds/NativeKM-W7-4850EEA6C9，Dock 沿用 Latest，darkroom-win 已核對 Windows EXE 與原桌面捷徑雜湊，保留 W6 備份。待使用者驗收。
+- 先前 W7 開發版 `CECAF19E80` 使用雙端 `--resident` 模式 9，複製後 F1 交接圖文或單檔資訊，首次檔案貼上由 Finder ⌘V / Explorer Ctrl+V 觸發。此為部署前的開發紀錄。Windows 的 WinUSB 及 Mac 的輔助使用與送鍵權限需在實際啟動環境另行確認，未修改權限。
+- 21:44:07 實測核對 WinUSB/.build/w7-build-213927.log、w7-usb-214055.log、direct-mac-214104.log、direct-win-214242.log、w7-regression-214329.log。合成 F1 及兩端桌面剪貼簿雙向文字、圖片通過。雙向單檔實際貼上，正向 16777233 bytes 期間 Windows 收到合成滑鼠移動和 Ctrl，反向 1048593 bytes。direct-win-214149.log 曾未收到檔案資訊，測試工具加上 Finder 複製版本和來源確認後重跑成功，尚未確認極快切換的競態。兩端測試程序和 W6/W7 排程清零。歷史 W6 與原廠資料見下。
+
+
+- [W6 雙端常駐](NativeKM/Windows/WinUSB/README.md#W6-雙端常駐) 測試包統一放在專案根目錄的 `Builds/`，`Builds/Latest` 指向最近打包版本。Dock 固定使用 `Builds/Latest/Mac/NativeKM.app`。個人 Applications 原有的 NativeKM.app 及命令列副本已移至垃圾桶。package_resident.py 會等待 darkroom-win 的 NativeKM 正常退出，更新 %LOCALAPPDATA%\NativeKM\NativeKM.exe 並驗證桌面捷徑未變，再切換 Latest 和刷新既有 Dock 書籤。Windows EXE 和系統匣共用從 Mac 圖示產生的資源。禁止自動套用登入設定、異動登錄檔、修改原廠、重置、斷電和安裝驅動。W6 本輪一般使用者暫時排程及合成資料測試已結束，勿視為往後常設授權。
 - 2026-12-26 18:10 新版實測軟體失聯與一次實體拔插都能重連並用 F1 切出返回。Mac 與 Windows 必須搭配新版，圖文暫停。雙端在序號 163、339 各自確認授權。上游 Hub 前次二次消失原因未定。原廠由使用者從系統匣退出，本輪未重啟原廠或重置 USB。18:10:58 W6 暫時工作 0、兩端程序已退出，三防火牆與安裝限制保留。詳細見 WinUSB README 的 W6 重連與 F1。
 - 2026-12-26 實體 F1 切到 Windows 再切回 Mac，雙向圖文、雙向 Finder 與 Explorer 合成單檔貼上及檔案驗證完成。重新開啟 USB 介面與逾時後新工作階段測試通過。曾有合成桌面啟動慢、逾時及合成 F1 無反應，詳見 W6 文件。舊版首次熱插拔後 F1 失敗；Mac 原廠曾釋放介面，Windows 原廠遇 UAC，未證實原廠正常退出請求能完整交接。登入自啟未套用。登入項僅測試隔離目錄。17:39:21 回查 W6 排程和程序均為 0，Windows 原廠啟動項仍存在，網路隔離保留。
 

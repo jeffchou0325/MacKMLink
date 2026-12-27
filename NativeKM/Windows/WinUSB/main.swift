@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 let sizes = [37,4097,Fragment.capacity]
 func fixture(_ seed: UInt32, _ i: Int, reply: Bool) throws -> [UInt8] {
@@ -87,15 +87,46 @@ func runUSB(_ link: Transport, _ seed: UInt32) throws {
 }
 
 do {
-    let args = CommandLine.arguments
+    var args = CommandLine.arguments
+    // The app is its own main executable. Keep the CLI-only modes out of the
+    // LaunchServices entry point, including login configuration and USB probes.
+    if Bundle.main.bundleIdentifier=="local.nativekm.w6" && Bundle.main.bundleURL.pathExtension=="app" {
+        if args.count==1 {args.append("--resident")}
+        guard args.count==2,["--resident","--offline","--status-check","--input-check"].contains(args[1]) else {exit(2)}
+    }
     if args.count==2 && ["--enable-login","--disable-login"].contains(args[1]) {
         try LoginItem.apply(args[1]=="--enable-login");exit(0)
+    }
+    // Use LaunchServices to attribute this preflight to the app, not a terminal.
+    // No event subscription, permission request, USB, or resident startup.
+    if args.count==2 && args[1]=="--input-check" {
+        guard Bundle.main.bundleIdentifier=="local.nativekm.w6",
+              Bundle.main.bundleURL.pathExtension=="app" else {exit(2)}
+        print("NativeKM input-monitoring="+CapsGesture.accessStatus())
+        exit(0)
+    }
+    if args.count==2 && args[1]=="--status-check" {
+        try MainActor.assumeIsolated {
+            let original=NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let menu=ResidentStatus()
+            defer {menu.finish()}
+            menu.wait("等待 USB",2.5)
+            guard menu.handoff.isHidden,!menu.popover.isShown,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier==original else {throw TrialError.unexpectedInput}
+            menu.wait("等待原廠退出",0.1)
+            guard !menu.handoff.isHidden,!menu.popover.isShown else {throw TrialError.unexpectedInput}
+            try SwitchPanel(menu:menu){_ in throw TrialError.unexpectedInput}.checkMenuMode()
+        }
+        exit(0)
     }
     if args.count==2 && args[1]=="--resident" {
         try MainActor.assumeIsolated {try residentLoop()}
         exit(0)
     }
-    if args.count == 2, args[1] == "--offline" { try simulations(); try switchTests(); try clipTests(); try fileTests();try LoginItem.test();try residentTests();try reconnectTests(); exit(0) }
+    if args.count == 2, args[1] == "--offline" { try simulations(); try switchTests(); try clipTests(); try fileTests();try LoginItem.test();try FinderService.test()
+        guard NSStringFromSelector(#selector(FolderBrowser.sendToWindows(_:userData:error:))) == FinderService.message+":userData:error:"
+            else {throw TrialError.unexpectedInput}
+        try residentTests();try reconnectTests(); exit(0) }
     if args.count==2 && args[1]=="--caps-preview" {
         try SwitchPanel { _ in throw TrialError.unexpectedInput }.capsPreview()
         exit(0)
@@ -113,6 +144,7 @@ do {
     }
     guard args.count == 3, args[2].count == 8, let seed = UInt32(args[2],radix:16), seed != 0 else { exit(2) }
     switch args[1] {
+    case "--direct-test": try MainActor.assumeIsolated {try residentLoop(testSeed:seed,directTest:true)}
     case "--resident-test","--resident-desktop-test":
         try MainActor.assumeIsolated {try residentLoop(testSeed:seed,desktop:args[1]=="--resident-desktop-test")}
     case "--generate":

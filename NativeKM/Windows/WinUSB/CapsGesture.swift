@@ -9,6 +9,13 @@ final class CapsGesture {
     private var started: UInt64 = 0
     private let onEdge: (Bool, UInt64, UInt64) -> Void
     init(_ onEdge:@escaping (Bool, UInt64, UInt64) -> Void) { self.onEdge=onEdge }
+    static func accessStatus() -> String {
+        switch IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) {
+        case kIOHIDAccessTypeGranted: return "granted"
+        case kIOHIDAccessTypeDenied: return "denied"
+        default: return "unknown"
+        }
+    }
     func start() -> Bool {
         guard manager == nil, IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)==kIOHIDAccessTypeGranted else { return false }
         let m=IOHIDManagerCreate(kCFAllocatorDefault,0)

@@ -30,6 +30,18 @@ inline void tests(){
         try{f();}catch(const Failure &){failed=true;}
         require(failed,"expectedReject");
     };
+    Bytes masks(12);
+    put(masks,0,0xff0000);put(masks,4,0xff00);put(masks,8,0xff);
+    screenshot.insert(screenshot.begin()+40,masks.begin(),masks.end());
+    put(screenshot,16,3);
+    require(dib(screenshot.data(),screenshot.size())==image.bytes,"maskRoundtrip");
+    for(size_t i=40;i<52;++i){
+        screenshot[i]^=1;
+        reject([&]{dib(screenshot.data(),screenshot.size());});
+        screenshot[i]^=1;
+    }
+    reject([&]{dib(screenshot.data(),51);});
+    reject([&]{dib(screenshot.data(),screenshot.size()-1);});
     reject([&]{validate(Item{2,bad});});
     reject([]{validate(Item{1,{0xc0,0x80}});});
     reject([]{validate(Item{1,{65,0,66}});});
@@ -58,7 +70,7 @@ struct PendingHello {
     Bytes bytes;
     ULONGLONG deadline=0;
     bool take(const Bytes &b,uint32_t active,uint8_t kind,ULONGLONG at){
-        if(!w6::validStart(b,kind) || word(&b[2])==active || b[11]!=2)return false;
+        if(!w6::validStart(b,kind) || word(&b[2])==active || (b[11]!=2 && b[11]!=9))return false;
         bytes=b;
         deadline=at+10000;
         return true;

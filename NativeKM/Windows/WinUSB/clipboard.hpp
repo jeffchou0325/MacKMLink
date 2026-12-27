@@ -126,7 +126,7 @@ public:
             // GlobalSize may include allocator rounding. Determine actual pixel extent first.
             uint64_t w=word(p+4),h=uint64_t(std::abs(int64_t(int32_t(word(p+8)))));
             if(w>8192 || h>8192)return {};
-            size_t total=40+((w*(p[14]/8)+3)&~size_t(3))*h;
+            size_t total=pixelsAt(p,n)+((w*(p[14]/8)+3)&~size_t(3))*h;
             if(total>n || n-total>15)return {};
             return Item{2,dib(p,total)};
         }

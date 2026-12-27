@@ -21,6 +21,30 @@ class ExplorerProbe {
     delegate bool Visit(IntPtr h,IntPtr arg);
     [DllImport("user32.dll")] static extern bool EnumWindows(Visit f,IntPtr arg);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h,Visit f,IntPtr arg);
+    [StructLayout(LayoutKind.Sequential)] struct Point {public int x,y;}
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr w);
+    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint type);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr h);
+    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr h);
+    [DllImport("kernel32.dll")] static extern UIntPtr GlobalSize(IntPtr h);
+    static void ImageHeader(string token){
+        Check(OpenClipboard(IntPtr.Zero));
+        try{
+            var h=GetClipboardData(8);
+            if(h==IntPtr.Zero){File.WriteAllText(token+".format","absent");return;}
+            var n=GlobalSize(h).ToUInt64();
+            Check(n>=40);
+            var ptr=GlobalLock(h);
+            try{
+                Check(ptr!=IntPtr.Zero && Marshal.ReadInt32(ptr,4)==513 && Math.Abs(Marshal.ReadInt32(ptr,8))==257);
+                File.WriteAllText(token+".format",String.Format("header={0} bpp={1} compression={2} size={3} allocation={4}",
+                    Marshal.ReadInt32(ptr),Marshal.ReadInt16(ptr,14),Marshal.ReadInt32(ptr,16),Marshal.ReadInt32(ptr,20),n));
+            }finally{GlobalUnlock(h);}
+        }finally{CloseClipboard();}
+    }
     static string stage="start",status;
     static void Check(bool ok){if(!ok)throw new Exception();}
     static void Wait(Func<bool> done){
@@ -68,7 +92,7 @@ class ExplorerProbe {
         status=token+".result";
         bool sending=args[1]=="mac";
         string leaf=token+"+1.bin", path=Path.Combine(root,leaf);
-        var data=new byte[1048593];
+        var data=new byte[resident && !keys && !sending ? 16777233:1048593];
         for(int i=0;i<data.Length;i++)data[i]=(byte)(i*31+(sending?73:19));
         dynamic window=null;
         Process peer=null;
@@ -94,10 +118,64 @@ class ExplorerProbe {
             peer=Process.Start(new ProcessStartInfo(Path.GetFullPath("NativeKM.exe"),resident?"--resident":"--file-to-"+args[1]+" "+args[0]){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true
             });
-            if(keys)TraceRoute(peer,token);
+            if(resident)TraceRoute(peer,token);
             if(resident)File.WriteAllText(token+".pid",peer.Id.ToString());
             string question="Receive one file from Mac to the clipboard?";
-            if(sending){
+            if(resident && !keys){
+                if(sending){
+                    stage="textRead";
+                    Wait(()=>Clipboard.GetText()==token+" Mac 中文");
+                    Clipboard.SetText(token+" Win 中文");
+                    File.WriteAllText(token+".text","ok");
+                    stage="imageRead";
+                    Wait(()=>Clipboard.ContainsImage());
+                    using(var bitmap=new System.Drawing.Bitmap(Clipboard.GetImage())){
+                        Check(bitmap.Width==513 && bitmap.Height==257 && bitmap.GetPixel(100,100).R>230 && bitmap.GetPixel(100,100).B<25);
+                    }
+                    using(var bmp=new System.Drawing.Bitmap(513,257)){
+                        using(var g=System.Drawing.Graphics.FromImage(bmp))g.Clear(System.Drawing.Color.Blue);
+                        Clipboard.SetImage(bmp);
+                    }
+                    ImageHeader(token);
+                    File.WriteAllText(token+".image","ok");
+                }
+                stage="waitDirect";
+                Wait(()=>File.Exists(token+".act"));
+                Check(window.Document.Folder.Self.Path==root);
+                if(sending)window.Document.SelectItem(window.Document.Folder.ParseName(leaf),29);
+                SetForegroundWindow(hwnd);
+                Wait(()=>GetForegroundWindow()==hwnd);
+                Thread.Sleep(450);
+                Check(GetForegroundWindow()==hwnd && window.Document.Folder.Self.Path==root);
+                if(sending){
+                    Check(window.Document.SelectedItems().Count==1 && window.Document.SelectedItems().Item(0).Path==path);
+                    SendKeys.SendWait("^c");
+                    Wait(()=>Clipboard.GetFileDropList().Count==1 && Clipboard.GetFileDropList()[0]==path);
+                }else{
+                    Check(Directory.GetFileSystemEntries(root).Length==0);
+                    stage="directPaste";
+                    Point before,now;
+                    Check(GetCursorPos(out before));
+                    SendKeys.SendWait("^v");
+                    bool mouse=false,control=false;
+                    Thread.Sleep(70);
+                    for(int i=0;i<4500 && !File.Exists(path);i++){
+                        Check(GetCursorPos(out now));
+                        mouse |= now.x!=before.x;
+                        control |= GetAsyncKeyState(0x11)<0;
+                        Thread.Sleep(5);
+                    }
+                    Wait(()=>File.Exists(path) && new FileInfo(path).Length==data.Length);
+                    File.WriteAllText(token+".hid",mouse && control?"both":mouse?"mouse":control?"control":"none");
+                    Thread.Sleep(300);
+                    var received=Clipboard.GetFileDropList();
+                    Check(received.Count==1 && Path.GetFileName(received[0])==leaf &&
+                          String.Equals(received[0],path,StringComparison.OrdinalIgnoreCase));
+                    Verify(received[0],data);
+                    Verify(path,data);
+                }
+                File.WriteAllText(token+".acted","ok");
+            }else if(sending){
                 stage="explorerCopy";
                 string line;
                 do{
@@ -113,7 +191,7 @@ class ExplorerProbe {
                 question="Send this file to Mac?\n"+path;
             }
             stage="confirmation";
-            if(!keys)Wait(()=>{Check(!peer.HasExited);return Dialog(peer,question);});
+            if(!resident)Wait(()=>{Check(!peer.HasExited);return Dialog(peer,question);});
             stage="link";
             if(keys){
                 for(int i=0;i<1600 && !File.Exists(token+".sent");i++){
@@ -137,7 +215,7 @@ class ExplorerProbe {
                 Check(File.Exists(token+".sent"));
             }else if(resident)Wait(()=>File.Exists(token+".sent"));
             else Check(peer.WaitForExit(120000) && peer.ExitCode==0);
-            if(!sending && !keys){
+            if(!sending && !keys && !resident){
                 stage="clipboard";
                 var copy=Clipboard.GetFileDropList();
                 Check(copy.Count==1 && Path.GetFileName(copy[0])==leaf);

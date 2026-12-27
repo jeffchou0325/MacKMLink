@@ -28,6 +28,25 @@ private final class EarlySwitch:SwitchOwner {
     func local(){}
 }
 func reconnectTests() throws {
+    for answer in UInt8.min...UInt8.max {
+        let ok=validDirectAnswer(answer,route:1,edge:false,share:false,pending:true)
+        guard ok == (answer==0 || answer==4 || answer==6) else {throw W5Error.fixture}
+    }
+    for action in [UInt8(4),6] {
+        guard !validDirectAnswer(action,route:1,edge:false,share:false,pending:false),
+              !validDirectAnswer(action,route:1,edge:true,share:true,pending:true),
+              !validDirectAnswer(action,route:0,edge:false,share:false,pending:true),
+              !validDirectAnswer(action,route:2,edge:false,share:false,pending:true)
+        else {throw W5Error.fixture}
+    }
+    print("PASS direct Ctrl+V and shell paste require a pending Mac offer")
+    let input=SwitchState {_ in}
+    input.toggle() // Received F1 inside the prior route-0 exchange.
+    guard !releaseOutbound(route:0,wantsWindows:input.wants),
+          !releaseOutbound(route:1,wantsWindows:input.wants) else {throw TrialError.unexpectedInput}
+    input.local()
+    guard releaseOutbound(route:0,wantsWindows:input.wants) else {throw TrialError.unexpectedInput}
+    print("PASS F1 during Mac reply keeps the pending offer until release")
     // Observed 4795 ms round followed by a delayed response. The next write
     // completes while input is still pending. Old request-start accounting
     // would reject the second reply at t=10 despite neither gap reaching 10.

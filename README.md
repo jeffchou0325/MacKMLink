@@ -1,8 +1,16 @@
 # MacKMLink
 
-透過 HAGIBIS USB 3.0 Data KM Link Hub 連接 Mac 與 Windows。[NativeKM W6](NativeKM/Windows/WinUSB/README.md#W6-雙端常駐) 提供 Mac 與 Windows 原生常駐程式，支援 F1 鍵鼠切換、圖文剪貼簿及雙向單檔傳輸。舊版 Mac 搭配 Windows 原廠 KMLink 的實驗仍保留。
+透過 HAGIBIS USB 3.0 Data KM Link Hub 連接 Mac 與 Windows。[NativeKM W7](NativeKM/Windows/WinUSB/README.md#W7-複製F1貼上) 提供 Mac 與 Windows 原生常駐程式，支援 F1 鍵鼠切換、圖文剪貼簿及雙向單檔傳輸。
 
-已打包的版本集中在 [Builds](Builds)，`Builds/Latest` 指向最近一次完成打包的版本。可直接使用 [Mac App](Builds/NativeKM-W6-64815383A4/NativeKM-W6-64815383A4-Mac-App.zip) 和 [Windows ZIP](Builds/NativeKM-W6-64815383A4/NativeKM-W6-64815383A4-Windows.zip)。Mac App 的啟動器與圖示原始碼見 [MacApp](NativeKM/Windows/WinUSB/MacApp)。
+## NativeKM 7.0.11
+
+下載 [Mac App 7.0.11](Builds/NativeKM-W7-9380806A74-051D489474/NativeKM-W7-9380806A74-051D489474-Mac-App.zip) 和 [Windows 7.0.10](Builds/NativeKM-W7-9380806A74-051D489474/NativeKM-W7-9380806A74-051D489474-Windows.zip)。這次只更新 Mac，已安裝 7.0.10 的 Windows 端不必換版。[版本索引與校驗方式](Builds/README.md)列出歷史版本和各種套件的用途。
+
+- Mac 使用固定簽章。F1 切到 Windows 後，短按 Caps Lock 切中英文，長按切換大小寫，單按 Shift 不切換輸入法。首次使用需確認 macOS 已允許 NativeKM 輸入監控。其他 Mac 不會自動信任本機簽章或沿用本機授權。
+- 在 Finder 選取單一檔案後，可用「服務 → 傳送到 Windows…」選擇目的資料夾。Windows 本次連線的瀏覽及傳入許可預設開啟，可在系統匣取消。
+- 從 Finder 複製後按 F1，可在 Windows 直接按 Ctrl+V。要用滑鼠貼上，先在 Windows 系統匣註冊「從 Mac 貼上檔案」，再從桌面或資料夾空白處選用 NativeKM 專用命令。
+
+[Mac 打包與簽章](NativeKM/Windows/WinUSB/MacApp/README.md) · [雙端操作及限制](NativeKM/Windows/WinUSB/README.md)
 
 ## 2026-12-17 開發進度
 

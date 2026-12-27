@@ -93,19 +93,29 @@ inline std::wstring unicode(const Bytes &b){
 }
 // Canonical wire images: bottom-up, opaque 24-bit BI_RGB with zero padding.
 // Only RGB samples are copied; alpha/reserved bytes, memory slack and profiles never travel.
+// Only the three standard BGRX masks following a 40-byte BITMAPINFOHEADER.
+// The canonical wire representation remains a 24-bit uncompressed DIB.
+inline size_t pixelsAt(const uint8_t *p,size_t length){
+    require(length>=40 && word(p)==40,"dibHeader");
+    if(!word(p+16))return 40;
+    require(word(p+16)==3 && p[14]==32 && !p[15] && length>=52 &&
+        word(p+40)==0x00ff0000 && word(p+44)==0x0000ff00 && word(p+48)==0x000000ff,"dibMasks");
+    return 52;
+}
 inline Bytes dib(const uint8_t *p,size_t length){
     require(sizeOK(2,length) && word(p)==40 && p[12]==1 && !p[13] &&
-            (p[14]==24 || p[14]==32) && !p[15] && !word(p+16) && !word(p+32),"dibFormat");
+            (p[14]==24 || p[14]==32) && !p[15] && !word(p+32),"dibFormat");
+    auto offset=pixelsAt(p,length);
     auto w=word(p+4);
     int32_t signedH=int32_t(word(p+8));
     require(w && w<=8192 && signedH && signedH>=-8192 && signedH<=8192,"dimensions");
     auto h=uint32_t(std::abs(signedH));
     unsigned step=p[14]/8, stride=(w*step+3)&~3u,row=(w*3+3)&~3u;
-    require(w*h<=16777216 && 40+stride*h==length && (!word(p+20)||word(p+20)==stride*h),"dibSize");
+    require(w*h<=16777216 && offset+stride*h==length && (!word(p+20)||word(p+20)==stride*h),"dibSize");
     Bytes out(40+row*h);
     put(out,0,40);put(out,4,w);put(out,8,h);out[12]=1;out[14]=24;put(out,20,row*h);
     for(unsigned y=0;y<h;y++){
-        auto src=p+40+(signedH>0?y:h-1-y)*stride;
+        auto src=p+offset+(signedH>0?y:h-1-y)*stride;
         auto dst=out.data()+40+y*row;
         for(unsigned x=0;x<w;x++)std::memcpy(dst+x*3,src+x*step,3);
     }

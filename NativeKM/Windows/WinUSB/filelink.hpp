@@ -5,6 +5,8 @@
 #include <memory>
 #include <sddl.h>
 #include <exdisp.h>
+#include <shlguid.h>
+#include <servprov.h>
 #include <shldisp.h>
 #include <wrl/client.h>
 
@@ -68,6 +70,10 @@ struct Hash {
     }
     ~Hash(){BCryptDestroyHash(hash);BCryptCloseAlgorithmProvider(provider,0);}
 };
+inline bool fixedRoot(const std::wstring &s){
+    return s.size()==3 && s[0]>=L'A' && s[0]<=L'Z' && s[1]==L':' && s[2]==L'\\' &&
+           GetDriveTypeW(s.c_str())==DRIVE_FIXED;
+}
 inline void local(const std::wstring &path){
     require(path.size()>3 && path[1]==':' && path[2]=='\\' &&
             GetDriveTypeW(path.substr(0,3).c_str())==DRIVE_FIXED &&
@@ -99,14 +105,17 @@ struct Stage {
     std::wstring root,path;
     HANDLE h=INVALID_HANDLE_VALUE;
     bool keep=false;
-    Stage(){
+    explicit Stage(const std::wstring &parent=L"",bool browserRoot=false){
         wchar_t tmp[MAX_PATH]{};
-        auto n=GetTempPathW(MAX_PATH,tmp);
-        require(n && n<MAX_PATH,"temp");
-        local(tmp);
+        if(parent.empty()){
+            auto n=GetTempPathW(MAX_PATH,tmp);
+            require(n && n<MAX_PATH,"temp");
+            local(tmp);
+        }else if(browserRoot)require(fixedRoot(parent),"fixedRoot");
+        else local(parent);
         GUID id{};wchar_t token[40]{};
         require(SUCCEEDED(CoCreateGuid(&id)) && StringFromGUID2(id,token,40),"unique");
-        root=std::wstring(tmp)+L"NativeKM-"+token;
+        root=(parent.empty()?std::wstring(tmp):browserRoot?parent:parent+L"\\")+L"NativeKM-"+token;
         path=root+L"\\.part";
         PSECURITY_DESCRIPTOR sd=nullptr;
         systemCheck(ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -115,7 +124,12 @@ struct Stage {
         auto made=CreateDirectoryW(root.c_str(),&sa);
         LocalFree(sd);
         require(made!=FALSE,"directory");
-        h=CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,CREATE_NEW,
+        if(!parent.empty() && !SetFileAttributesW(root.c_str(),FILE_ATTRIBUTE_HIDDEN)){
+            RemoveDirectoryW(root.c_str());throw Failure{"stageVisibility",0};
+        }
+        DWORD access=GENERIC_READ|GENERIC_WRITE;
+        if(!parent.empty())access|=DELETE;
+        h=CreateFileW(path.c_str(),access,0,nullptr,CREATE_NEW,
                       FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
         if(h==INVALID_HANDLE_VALUE){RemoveDirectoryW(root.c_str());throw Failure{"create",0};}
     }
@@ -145,7 +159,8 @@ struct Stage {
     }
     ~Stage(){
         close();
-        if(!keep){DeleteFileW(path.c_str());RemoveDirectoryW(root.c_str());}
+        if(!keep && !path.empty())DeleteFileW(path.c_str());
+        if(!keep || path.empty())RemoveDirectoryW(root.c_str());
     }
 };
 // Only before the first login. Never interpret stale payloads or refresh the deadline.
@@ -268,6 +283,47 @@ struct Channel {
         usb.transfer(10,reply,deadline);
     }
 };
+// The desktop is a separate shell view, not an Explorer browser tab.
+inline bool desktopFront(HWND w){
+    DWORD pid=0,shell=0;
+    GetWindowThreadProcessId(w,&pid);
+    GetWindowThreadProcessId(GetShellWindow(),&shell);
+    HWND root=GetAncestor(w,GA_ROOT);
+    wchar_t cls[32]{};
+    if(!w || w!=GetForegroundWindow() || !pid || pid!=shell ||
+       !root || !GetClassNameW(root,cls,32) || (wcscmp(cls,L"Progman") && wcscmp(cls,L"WorkerW")))return false;
+    HWND view=FindWindowExW(root,nullptr,L"SHELLDLL_DefView",nullptr);
+    HWND list=view?FindWindowExW(view,nullptr,L"SysListView32",nullptr):nullptr;
+    GUITHREADINFO info{};info.cbSize=sizeof(info);
+    return list && (w==root || w==list || w==view) && IsWindowVisible(list) &&
+           GetGUIThreadInfo(0,&info) && info.hwndFocus==list;
+}
+inline bool selectedDesktop(IShellWindows *windows,HWND foreground,const std::wstring &path){
+    using Microsoft::WRL::ComPtr;
+    VARIANT loc{},root{};
+    loc.vt=VT_I4;loc.lVal=CSIDL_DESKTOP;
+    long hwnd=0;
+    ComPtr<IDispatch> desktop;
+    ComPtr<IServiceProvider> service;
+    ComPtr<IShellBrowser> browser;
+    ComPtr<IShellView> view;
+    ComPtr<IFolderView2> folder;
+    ComPtr<IShellItemArray> selected;
+    ComPtr<IShellItem> item;
+    DWORD count=0;
+    if(windows->FindWindowSW(&loc,&root,SWC_DESKTOP,&hwnd,SWFO_NEEDDISPATCH,
+        desktop.GetAddressOf())!=S_OK || !desktop || FAILED(desktop.As(&service)) ||
+        FAILED(service->QueryService(SID_STopLevelBrowser,IID_PPV_ARGS(browser.GetAddressOf()))) ||
+        !browser || FAILED(browser->QueryActiveShellView(view.GetAddressOf())) || !view ||
+        FAILED(view.As(&folder)) || FAILED(folder->GetSelection(FALSE,selected.GetAddressOf())) ||
+        !selected || FAILED(selected->GetCount(&count)) || count!=1 ||
+        FAILED(selected->GetItemAt(0,item.GetAddressOf())) || !item)return false;
+    PWSTR value=nullptr;
+    if(FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&value)) || !value)return false;
+    bool matches=path==value;
+    CoTaskMemFree(value);
+    return matches && desktopFront(foreground);
+}
 // Resolve the actual foreground selection independently of any advertised stream.
 inline bool selectedLocal(HWND foreground,const std::wstring &path){
     using Microsoft::WRL::ComPtr;
@@ -276,6 +332,7 @@ inline bool selectedLocal(HWND foreground,const std::wstring &path){
     ComPtr<IShellWindows> windows;
     require(SUCCEEDED(CoCreateInstance(CLSID_ShellWindows,nullptr,CLSCTX_LOCAL_SERVER,
                                       IID_PPV_ARGS(windows.GetAddressOf()))),"shellWindows");
+    if(desktopFront(foreground))return selectedDesktop(windows.Get(),foreground,path);
     long n=0;
     require(SUCCEEDED(windows->get_Count(&n)) && n>0 && n<=256,"shellCount");
     unsigned matching=0;
@@ -312,17 +369,38 @@ inline bool permittedFormats(bool wide,bool ansi,bool stream,bool explorerOwner)
     return !ansi && ((!wide && !stream) || (wide && stream && explorerOwner));
 }
 // The desktop path accepts a new local Explorer copy only. No path from argv or USB.
-inline void capture(clip::Board &board,Offer &o,Stage &stage){
-    auto until=GetTickCount64()+120000;
-    puts("Copy one local file in Explorer now.");fflush(stdout);
-    while(board.revision()==board.seen && GetTickCount64()<until){board.pump();Sleep(75);}
+struct Deferred {
+    std::wstring path;
+    Offer offer{};
+    std::unique_ptr<Handle> file;
+    DWORD revision=0;
+    BY_HANDLE_FILE_INFORMATION identity{};
+    void deferRead(){
+        systemCheck(GetFileInformationByHandle(file->h,&identity),"sourceIdentity");
+        file.reset();
+    }
+    void reopen(){
+        local(path);
+        file=std::make_unique<Handle>(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
+            OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+        BY_HANDLE_FILE_INFORMATION current{};
+        require(regular(file->h)==offer.size && GetFileInformationByHandle(file->h,&current) &&
+            current.dwVolumeSerialNumber==identity.dwVolumeSerialNumber &&
+            current.nFileIndexLow==identity.nFileIndexLow && current.nFileIndexHigh==identity.nFileIndexHigh &&
+            !CompareFileTime(&identity.ftLastWriteTime,&current.ftLastWriteTime) &&
+            !CompareFileTime(&identity.ftCreationTime,&current.ftCreationTime),"sourceChanged");
+    }
+};
+inline Deferred inspectCopy(clip::Board &board){
+    Deferred result;
+    auto &o=result.offer;
     auto rev=board.revision();
     board.check();
     DWORD pid=0;
     HWND foreground=GetForegroundWindow();
     GetWindowThreadProcessId(foreground,&pid);
     DWORD shell=0;GetWindowThreadProcessId(GetShellWindow(),&shell);
-    require(pid && pid==shell && rev!=board.seen && GetTickCount64()<until,"explorer");
+    require(pid && pid==shell && rev!=board.seen,"explorer");
     std::wstring path;
     {
         clip::Open lock(nullptr);
@@ -351,8 +429,24 @@ inline void capture(clip::Board &board,Offer &o,Stage &stage){
     auto leaf=path.substr(path.find_last_of(L'\\')+1);
     for(auto ch:leaf){require(ch<=127,"fileName");o.name.push_back(char(ch));}
     require(safe(o.name),"fileName");
-    Handle src(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-    o.size=regular(src.h);
+    result.file=std::make_unique<Handle>(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    o.size=regular(result.file->h);
+    o.count();
+    require(rev==board.revision(),"copyChanged");
+    result.path=path;
+    result.revision=rev;
+    return result;
+}
+inline void capture(clip::Board &board,Offer &o,Stage &stage){
+    auto until=GetTickCount64()+120000;
+    puts("Copy one local file in Explorer now.");fflush(stdout);
+    while(board.revision()==board.seen && GetTickCount64()<until){board.pump();Sleep(75);}
+    require(GetTickCount64()<until,"explorer");
+    auto source=inspectCopy(board);
+    auto rev=source.revision;
+    auto &src=*source.file;
+    auto &path=source.path;
+    o=source.offer;
     auto count=o.count();
     require(rev==board.revision() && MessageBoxW(nullptr,(L"Send this file to Mac?\n"+path).c_str(),L"NativeKM",
              MB_YESNO|MB_DEFBUTTON2)==IDYES && rev==board.revision(),"consent");
@@ -365,19 +459,23 @@ inline void capture(clip::Board &board,Offer &o,Stage &stage){
     stage.finish(o);
     board.seen=rev;
 }
-inline void publish(clip::Board &board,Stage &stage){
+inline void publishPath(clip::Board &board,const std::wstring &path){
     board.check();
-    Bytes b(sizeof(DROPFILES)+(stage.path.size()+2)*sizeof(wchar_t));
+    Bytes b(sizeof(DROPFILES)+(path.size()+2)*sizeof(wchar_t));
     DROPFILES df{};df.pFiles=sizeof(df);df.fWide=TRUE;
     memcpy(b.data(),&df,sizeof(df));
-    memcpy(b.data()+sizeof(df),stage.path.data(),stage.path.size()*sizeof(wchar_t));
+    memcpy(b.data()+sizeof(df),path.data(),path.size()*sizeof(wchar_t));
     clip::Block block(b.size());block.fill(b.data(),b.size());
     auto w=CreateWindowExW(0,L"STATIC",L"NativeKM",0,0,0,0,0,HWND_MESSAGE,nullptr,GetModuleHandleW(nullptr),nullptr);
     require(w!=nullptr,"owner");
     struct Window { HWND h; ~Window(){DestroyWindow(h);} } owner{w};
     clip::Open lock(w);
     require(lock.ok && board.revision()==board.seen && EmptyClipboard(),"copyChanged");
-    block.publish(CF_HDROP);stage.keep=true;
+    block.publish(CF_HDROP);
+}
+inline void publish(clip::Board &board,Stage &stage){
+    publishPath(board,stage.path);
+    stage.keep=true;
 }
 // Only fixed synthetic markers. Never echo the discarded bytes.
 inline void alignChannel(Session &link,uint32_t id,uint8_t mode){

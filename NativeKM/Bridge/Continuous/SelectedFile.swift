@@ -112,7 +112,7 @@ struct SelectedFile {
         try source?.verify(fd)
     }
 
-    fileprivate static func verifySnapshot(_ before: stat, _ after: stat?) throws {
+    static func verifySnapshot(_ before: stat, _ after: stat?) throws {
         guard let after else { throw SelectionChange.fileStatFailed }
         guard after.st_nlink == 1 else { throw SelectionChange.fileLinkCount }
         guard before.st_size == after.st_size else { throw SelectionChange.fileSize }

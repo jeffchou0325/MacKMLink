@@ -75,19 +75,26 @@ let usages: [UInt16:UInt8] = [
     114:73,115:74,116:75,117:76,119:77,121:78,124:79,123:80,125:81,126:82
 ]
 
+private var finderPaste=false
 private var hotPressed=false
 private var hotPending=false
 private let f1Callback: EventHandlerUPP = { _,event,_ in
     guard let event else { return OSStatus(eventNotHandledErr) }
     var key=EventHotKeyID()
     guard GetEventParameter(event,EventParamName(kEventParamDirectObject),EventParamType(typeEventHotKeyID),
-        nil,MemoryLayout<EventHotKeyID>.size,nil,&key)==noErr,key.signature==0x4e4b4d33,key.id==1
+        nil,MemoryLayout<EventHotKeyID>.size,nil,&key)==noErr,key.signature==0x4e4b4d33,(key.id==1 || key.id==2)
     else { return OSStatus(eventNotHandledErr) }
+    if key.id==2 {if GetEventKind(event)==UInt32(kEventHotKeyPressed){finderPaste=true};return noErr}
     if GetEventKind(event)==UInt32(kEventHotKeyPressed) {
         if !hotPressed { hotPending=true }
         hotPressed=true
     } else { hotPressed=false }
     return noErr
+}
+
+// Keep detached mouse events in our own key window only during F1 control.
+private final class InputSurface:NSWindow {
+    override var canBecomeKey:Bool {true}
 }
 
 final class SwitchPanel: NSObject, SwitchOwner, NSWindowDelegate {
@@ -125,13 +132,24 @@ final class SwitchPanel: NSObject, SwitchOwner, NSWindowDelegate {
     private var registered=false
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
-    init(send:@escaping (HIDReport)throws->Void) {
+    private let menu:ResidentStatus?
+    init(menu:ResidentStatus?=nil,send:@escaping (HIDReport)throws->Void) {
+        self.menu=menu
         state=SwitchState(hold:{ Thread.sleep(forTimeInterval:0.060) },send)
         _=NSApplication.shared
         NSApp.setActivationPolicy(.accessory)
-        NSApp.finishLaunching()
-        window=NSWindow(contentRect:NSRect(x:0,y:0,width:500,height:128),
-                        styleMask:[.titled,.closable],backing:.buffered,defer:false)
+        if menu == nil {NSApp.finishLaunching()}
+        if menu != nil {
+            window=InputSurface(contentRect:NSRect(x:0,y:0,width:64,height:64),
+                                styleMask:.borderless,backing:.buffered,defer:false)
+            window.isOpaque=false
+            window.hasShadow=false
+            window.backgroundColor=NSColor.black.withAlphaComponent(1.0/255)
+            window.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        } else {
+            window=NSWindow(contentRect:NSRect(x:0,y:0,width:500,height:128),
+                            styleMask:[.titled,.closable],backing:.buffered,defer:false)
+        }
         super.init()
         window.isReleasedWhenClosed=false
         window.title="NativeKM · Mac ⇄ Windows"
@@ -139,6 +157,7 @@ final class SwitchPanel: NSObject, SwitchOwner, NSWindowDelegate {
         window.delegate=self
         window.acceptsMouseMovedEvents=true
         window.center()
+        if menu != nil {return}
         status.frame=NSRect(x:16,y:73,width:468,height:36)
         status.font = .boldSystemFont(ofSize:23)
         hint.frame=NSRect(x:16,y:12,width:468,height:56)
@@ -154,6 +173,34 @@ final class SwitchPanel: NSObject, SwitchOwner, NSWindowDelegate {
         return false
     }
     func windowDidResignKey(_ notification: Notification) { if state.active || state.wants { local() } }
+    func checkMenuMode() throws {
+        guard let menu else {throw TrialError.unexpectedInput}
+        let active=NSWorkspace.shared.frontmostApplication?.processIdentifier
+        setup()
+        defer {finish()}
+        guard !window.isVisible,!menu.popover.isShown,menu.item.isVisible,
+              menu.item.button?.title=="KM",menu.item.button?.image != nil,
+              menu.item.button?.window != nil,
+              menu.status.stringValue.contains("控制 Mac"),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier==active else {throw TrialError.unexpectedInput}
+        menu.progress(0,total:200,send:true)
+        guard menu.item.button?.title=="KM 0%",!menu.meter.isHidden else {throw TrialError.unexpectedInput}
+        menu.progress(200,total:200,send:true)
+        guard menu.item.button?.title=="KM 核對中",menu.meter.doubleValue==1 else {throw TrialError.unexpectedInput}
+        menu.endProgress(true)
+        guard menu.item.button?.title=="KM ✓",menu.meter.isHidden else {throw TrialError.unexpectedInput}
+        menu.transfer("等待貼上",active:true)
+        menu.interrupted(SelectionChange.fileStatusTime)
+        menu.show("正在控制 Mac","ready")
+        menu.interrupted(TrialError.timeout)
+        guard menu.detail.stringValue.contains("fileStatusTime"),
+              menu.item.button?.toolTip?.contains("fileStatusTime")==true else {throw TrialError.unexpectedInput}
+        menu.toggle()
+        guard menu.popover.isShown,!window.isVisible else {throw TrialError.unexpectedInput}
+        menu.exitButton.performClick(nil)
+        guard !menu.popover.isShown,menu.quit,request(sequence:1,last:false)==2 else {throw TrialError.unexpectedInput}
+        print("PASS status item, no startup window, focus preserved, popover quit")
+    }
     private func setup() {
         initialized=true
         let target=GetApplicationEventTarget()
@@ -163,7 +210,7 @@ final class SwitchPanel: NSObject, SwitchOwner, NSWindowDelegate {
             _=RegisterEventHotKey(UInt32(kVK_F1),0,EventHotKeyID(signature:0x4e4b4d33,id:1),target,0,&hotKey)
         }
         registered=hotKey != nil
-        window.orderFrontRegardless()
+        if menu == nil {window.orderFrontRegardless()}
         paint()
         print("W3 ready hotkey=\(hotKey != nil ? "F1":"panel-only")")
         fflush(stdout)
@@ -231,6 +278,8 @@ final class SwitchPanel: NSObject, SwitchOwner, NSWindowDelegate {
         print("PASS W3 panel hotkeyRegistered=\(registered) HID=disabled")
     }
     func finish(){
+        deferRestore=false
+        try? watchPaste(false)
         hotPending=false;hotPressed=false
         local()
         if let hotKey { UnregisterEventHotKey(hotKey) }
@@ -242,15 +291,40 @@ final class SwitchPanel: NSObject, SwitchOwner, NSWindowDelegate {
         status.stringValue=state.active ? "正在控制 Windows" : state.wants ? "等待 Windows 確認" : "正在控制 Mac"
         status.textColor=state.active ? .systemOrange : .labelColor
         hint.stringValue=state.active ? "F1 或 Esc 回到 Mac　·　失去焦點自動返回" :
-            (hotKey == nil ? "點選此視窗後按 F1 或 fn + F1" : "F1 或 fn + F1 切到 Windows") + "　·　關閉視窗結束測試"
+            (hotKey == nil ? "點選此視窗後按 F1 或 fn + F1" : "F1 或 fn + F1 切到 Windows") + "　·　關閉視窗結束連線"
         if state.active {
             hint.stringValue=capsAvailable ? "Caps Lock 短按切換中英、長按切換大小寫\nF1 或 Esc 回到 Mac" : "Caps Lock 偵測不可用 · F1 或 Esc 回到 Mac"
         }
-        window.displayIfNeeded()
+        if let menu {
+            menu.show(status.stringValue,hotKey == nil ? "F1 註冊失敗，請檢查快捷鍵衝突。":
+                state.active ? hint.stringValue:"複製文字、截圖或單檔後按 F1 切換。",remote:state.active)
+        } else {window.displayIfNeeded()}
     }
+    var beforeSwitch:(()->Void)?
+    var onReturn:(()->Void)?
+    private var deferRestore=false
+    private var pasteKey:EventHotKeyRef?
+    func watchPaste(_ enable:Bool) throws {
+        if !enable {
+            if let pasteKey {UnregisterEventHotKey(pasteKey)}
+            pasteKey=nil;finderPaste=false
+        } else if pasteKey==nil {
+            guard handler != nil,RegisterEventHotKey(UInt32(kVK_ANSI_V),UInt32(cmdKey),
+                EventHotKeyID(signature:0x4e4b4d33,id:2),GetApplicationEventTarget(),0,&pasteKey)==noErr
+            else {throw W5Error.consent}
+        }
+    }
+    func consumePaste()->Bool {defer{finderPaste=false};return finderPaste}
+    func progress(_ done:Int,total:Int,send:Bool){menu?.progress(done,total:total,send:send)}
+    func endProgress(){menu?.endProgress(true)}
+    func transfer(_ status:String,active:Bool=false){menu?.transfer(status,active:active)}
+    func note(_ message:String){hint.stringValue=message;menu?.show(status.stringValue,message,remote:state.active)}
     private func toggle() {
         if stopped { return }
-        if state.active || state.wants { local();return }
+        print("W7 F1 active=\(state.active)");fflush(stdout)
+        if state.active || state.wants { if state.active,let onReturn {deferRestore=true;onReturn()};local();return }
+        menu?.popover.performClose(nil)
+        beforeSwitch?()
         previous=NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps:true)
         window.makeKeyAndOrderFront(nil)
@@ -277,19 +351,28 @@ final class SwitchPanel: NSObject, SwitchOwner, NSWindowDelegate {
         }
         dx=0; dy=0; scroll=0
         if initialized { paint() }
+        if !deferRestore {restoreAfterSwitch()}
+    }
+    func restoreAfterSwitch(){
+        guard !state.wants else {return}
+        deferRestore=false
+        if menu != nil && window.isVisible {window.orderOut(nil)}
         if let previous,NSApp.isActive,previous.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             previous.activate(options:[])
         }
         previous=nil
     }
     func request(sequence:UInt32,last:Bool)->UInt8 {
-        if last || stopped { local();return 2 }
+        if last || stopped || menu?.quit==true { local();return 2 }
         sentRevision=revision
         return state.wants ? 1 : 0
     }
     func acknowledge(request:UInt8,response:UInt8) throws {
         guard request==1,revision==sentRevision,state.wants else { return }
-        guard response==1 && NSApp.isActive && window.isKeyWindow else { local(); return }
+        guard response==1 && NSApp.isActive && window.isKeyWindow else {
+            print("W7 denied active=\(NSApp.isActive) key=\(window.isKeyWindow)");fflush(stdout)
+            local(); return
+        }
         if !captured {
             // Keep native clicks inside our own foreground window while detached.
             guard let original=CGEvent(source:nil)?.location, let screen=NSScreen.screens.first else {
@@ -358,13 +441,18 @@ final class SwitchPanel: NSObject, SwitchOwner, NSWindowDelegate {
     }
     func pump() throws {
         if !initialized { setup() }
+        menu?.tick()
         do {
             try autoreleasepool {
                 for _ in 0..<64 {
+                    if menu?.quit==true {stopped=true;local();return}
                     if capsFailed { throw TrialError.unexpectedInput }
                     if captured {
                         state.check(now:now,focused:NSApp.isActive && window.isKeyWindow)
                         if !state.active { local() }
+                    }
+                    if pasteKey != nil && NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder" {
+                        try watchPaste(false)
                     }
                     if hotPending { hotPending=false;toggle() }
                     guard let event=NSApp.nextEvent(matching:.any,until:.distantPast,inMode:.default,dequeue:true) else { break }

@@ -182,7 +182,33 @@ Windows 端另核對前景檔案總管選取的唯一檔案和 CF_HDROP。Ctrl+C
 - 最終建置 .build/w5-local-build.log。正向同大小 546485183 bytes 連續三次各 2085 框，52.769 / 64.676 / 58.458 秒，9.88 / 8.06 / 8.92 MiB/s，分別重送 0 / 2 / 2 框。每次重送均為少 512 bytes、頭尾相符，單次重送後通過。反向 38.721 秒、13.46 MiB/s。見 .build/w5-accepted-file-stress.log 和 .build/w5-accepted-forward.log。三輪未遇 511 尾包，0xD8 線上恢復仍待實測，不能保證長期無故障。
 - .build/w5-accepted-{file-recover,session,clip-test,regress}.log 涵蓋雙端軟體中止、清理與新連線，W2、W4 和五輪 W1。2026-12-26 16:45:13 核對兩端測試程序已退出，Windows W5 排程 0，IPv4 預設路由 0，三設定檔 outbound Block，DenyDeviceClasses=1，執行原則 Restricted。
 
+## W7 複製、F1、貼上
+
+Mac 啟動、等待連線及重連只在選單列顯示狀態，7.0.1 起圖示旁固定顯示 KM。等待時為省略號，控制 Mac 時為鍵盤，控制 Windows 時為電腦。按圖示可查看狀態或選「結束 NativeKM」。原廠佔用時才顯示請求退出的選項，仍需確認。F1 切出期間使用無標題、無陰影的透明輸入視窗保留焦點檢查，F1 或 Esc 回到 Mac 後收起。執行 `.build/peer --status-check` 可在 Mac 桌面檢查等待、啟動焦點、選單及退出，不開啟 USB 或讀取剪貼簿。
+
+7.0.7 已改為在 Windows 按 Ctrl+V 時核對本機目標，鎖定目錄與祖先避免改名，並在目的資料夾內建立隨機、隱藏、限制存取的暫存目錄。USB 心跳與逐框檢查照常執行。經 SHA-256、桌面、焦點、剪貼簿和目錄身分檢查後，以已開啟的檔案控制代碼在同一磁碟重新命名，不取代同名項目。核對最後的路徑、檔案身分及大小後才回覆 Mac。檔案已寫入但剪貼簿無法更新時，在 Windows 系統匣另行顯示狀態，不重送 Ctrl+V。保留既有本機磁碟、路徑與檔名限制。請搭配同版 Windows 與 Mac，舊版 Windows 的完成回覆只保證收檔和送出按鍵。
+
+進度提示每筆都有獨立序號，會重新定位至操作螢幕並在完成後保留六秒。經允許後可用 `python3 -B progress_preview.py` 以臨時一般使用者排程唯讀查看 Explorer 操作視窗回應與等待鏈，再顯示獨立的無傳輸預覽。此工具不啟動常駐、不使用剪貼簿或 USB，並在結束後移除排程。先用已驗證的配對建置，工具會比對來源雜湊。
+
+7.0.6 傳檔時，Mac 選單列 KM 直接顯示百分比，點開顯示已傳大小與進度條。Windows 右下角顯示不搶焦點的進度提示。資料送完會顯示「正在核對內容」，待雙端驗證後才顯示完成標記。7.0.6 的完成標記僅代表 USB 傳輸已驗證，7.0.7 兩端配對時會先核對 Windows 目的檔。貼上後請留在目的端，等實際檔案出現且進度提示完成再切換。切回、失去控制權或變更剪貼簿都可能取消傳輸。
+
+Finder 在前景複製時，僅於記憶體內保留該剪貼簿版本與來源檔案身分。按 F1 時，重新交叉驗證剪貼簿和檔案身分，拒絕替換過的來源。單檔內容仍在貼上後才傳送。
+
+7.0.5 的 Mac 端在 F1 時嘗試建立本機寫入時複製的參照，開啟後立即移除暫存名稱。貼上要求前不讀取或傳送檔案內容。只有參照可用時，才允許在開始讀取前以每框逐位元組比對處理單獨的 ctime 變動。保留來源身分、連結數、大小、mtime、權限及傳輸中的 ctime 檢查。無法建立參照時仍使用嚴格時間檢查。Windows 端只有在已驗證的目的地才註冊 Ctrl+V，註冊時不取出訊息，待傳輸流程可以送出要求時才處理。系統匣可查最近一次檔案貼上狀態。
+
+7.0.3 起，KM 選單和工具提示會保留最近一次 Mac → Windows 送檔的階段或拒收原因，僅在記憶體內顯示。Windows 已確認資料與送鍵不代表桌面已完成寫檔。
+
+W7 兩端都用 `--resident`，Windows 也能雙擊啟動。連線就緒後新複製文字、截圖或一個本機一般檔案。按 F1 時，會將目前操作端的新內容提供給另一端。文字和圖片可到目的應用程式貼上。7.0.2 起單檔可從 Mac 桌面或 Finder 複製，到 Windows 桌面或檔案總管按 Ctrl+V。反向在 Windows 桌面或檔案總管選取並複製，按 F1 回到 Mac，在桌面或 Finder 資料夾按 ⌘V。Esc 或失去焦點只歸還控制權。不要在不信任的主機間啟用。
+
+- 連線模式 9 和舊常駐模式分開。每輪核對方向、session、序號、操作及完整封包。文字和 DIB 分段傳送，驗證 SHA-256。32 位元 BI_BITFIELDS 僅接受標準三色遮罩。每框保留裝置與原廠檢查，成功收發的心跳才延續 10 秒期限。
+- 單檔先送雙欄檔名與大小。只在目的端按貼上後讀檔，核對來源與剪貼簿版本，傳到私有暫存並比對 SHA-256。Windows 新版完成後直接在已核對的位置建立目的檔，Mac 沿用 Finder 與桌面流程。傳輸時請保持同一目的資料夾，不要切換焦點、重複貼上或另複製。變更或中斷後請重新複製。保留原有檔名限制。7.0.8 尚未支援多檔、資料夾或 Windows 右鍵貼上觸發首次下載。
+- Mac 貼上單檔需要 Finder 前景及 macOS 已允許該執行環境使用輔助使用與送出按鍵。程式不代改權限。若 Finder 沒有提供 AXDocument，改核對視窗、標題及 AXProxy，不從標題推算寫入路徑。Windows 僅在檔案總管或已驗證的系統桌面圖示清單取得焦點時處理待收檔的 Ctrl+V。桌面選取必須與剪貼簿內的單一檔案路徑相符。
+- Mac 桌面貼上需要 Finder 在前景且無焦點視窗，其他 Finder 視窗須已最小化或關閉。若有快速查看、對話框或無法驗證權限，先關閉浮動視窗並查看 KM 狀態。桌面會再次核對目錄身分，僅能在支援本機複製的同一檔案系統建立新檔，同名不覆寫。
+- `python3 -B pair.py direct-test` 走實體 USB 和隔離剪貼簿，以合成資料驗證兩向傳輸。另行授權暫時排程與覆蓋剪貼簿後，執行 `python3 -B desktop_accept.py --resident --replace-with-synthetic mac` 和 `win`。前者檢查雙向圖文及 Windows 送檔，後者檢查 Mac 送檔及傳輸中的鍵鼠。使用合成 F1 和貼上鍵，不需手動點選送收檔。
+
 ## W6 雙端常駐
+
+以下為歷史 W6 安裝版和測試流程。新原始碼的常駐入口已改用 W7，W6 的手動送收檔控制窗不再是預設介面。
 
 - Windows 雙擊 NativeKM.exe 或執行 `NativeKM.exe --resident`。一般桌面程序以系統匣顯示目前狀態。Windows 主控台需已登入並解鎖，WinUSB MI_05 必須允許該帳號存取。無須用 SSH 協調正式連線。
 - Mac 執行 `.build/peer --resident`。F1 切到 Windows，F1 或 Esc 返回，沿用 W3 前景、鍵鼠放開、Caps Lock 及 1.5 秒租期。圖文起始暫停，按開始同步後只處理新內容。兩個控制窗任一關閉都會結束 Mac 常駐，Windows 可從系統匣選擇結束。
@@ -198,7 +224,10 @@ Windows 端另核對前景檔案總管選取的唯一檔案和 CF_HDROP。Ctrl+C
 - `python3 -B desktop_test.py --resident --replace-with-synthetic` 在 Windows 實體工作階段和 Mac 一般剪貼簿執行。W6 的 physicalTest 選擇實體剪貼簿，沿用 W4 精簡測例，舊紀錄字樣 mode=isolated 只反映 W4 的測例選擇。曾發生對端未及啟動與第 33 框後逾時。將排程就緒等待移至 USB 計時前，未放寬 10 秒期限。最終 .build/w6-desktop-173821.log 兩端結束碼皆 0，完成兩輪雙向圖文與中間兩個方向 8388625 bytes 合成檔，未證實每次等待的根因。
 - `python3 -B desktop_accept.py --resident --replace-with-synthetic mac` 及 `win` 使用正式常駐入口，依目的端驗證 Finder 和檔案總管。記錄 .build/w6-desktop-172311.log、.build/w6-desktop-173118.log。雙向各 1048593 bytes，含檔名、大小、目的檔 SHA-256、返回暫停同步和正常退出。
 - `python3 -B desktop_accept.py --resident --physical-f1` 就緒後須由本人操作 F1。合成按鍵未取得控制，實體 F1 切出及返回通過，.build/w6-desktop-173358.log。此入口不記錄輸入內容。
-- `python3 -B package_resident.py` 收集已驗證的兩端建置到專案根目錄下的 `Builds/NativeKM-W6-<版本>/`，版本沿用 Windows 執行檔 SHA-256 前十碼，已有同版目錄時不覆寫。完成 Mac、Windows、Both 三個 ZIP 和 SHA256SUMS 後才更新 `Builds/Latest`。編譯中間檔與測試紀錄仍留在 .build。Mac 目錄內需保留 NativeKM 和 NativeKM.command 兩個檔案。此為測試包，未安裝或啟用登入項。17:39:21 Windows W6 任務 0，NativeKM、ExplorerProbe 與查核的原廠程序 0，原廠 CS Dispatch 仍存在。防火牆三設定檔均啟用且 outbound Block，IPv4 預設路由 0，DenyDeviceClasses=1，執行原則 Restricted。此為 17:39 前的驗收狀態。拔插及原廠程序後續結果見下節，未測重登或公司管控主機。
+- `python3 -B pair.py build` 從 MacApp/icon.swift 產生五種尺寸的 ICO，編入 Windows EXE。系統匣與桌面捷徑共用這個圖示。單純 build 不部署。
+- 打包時只更新 darkroom-win 現有的 `%LOCALAPPDATA%\NativeKM\NativeKM.exe`，不重寫桌面捷徑。執行中會等待正常退出，可用 Ctrl+C 取消等待。核對舊版與 Builds、捷徑目標及 SHA-256 後才換檔，舊版留在同目錄的唯一 .bak，換檔後驗證失敗會嘗試還原。若遠端中斷，先核對兩端版本，再重跑未完成的打包。手動改 Latest 或 git pull 不會部署。
+- Mac App 發布前先依 [簽章及輸入監控驗收](MacApp/README.md) 核對目前使用者的專用簽署身分。缺少憑證或用途不符時停止，不自動變更信任或降級為臨時簽章。
+- `python3 -B package_resident.py` 收集已驗證的兩端建置到專案根目錄下的 `Builds/NativeKM-W7-<版本>/`，版本沿用 Windows 執行檔 SHA-256 前十碼，已有同版目錄時不覆寫。完成 Mac、Windows、Both、Mac-App 四個 ZIP 和 SHA256SUMS 後，先同步 darkroom-win，再更新 `Builds/Latest`。已有本專案 NativeKM 固定項目時，會重新建立 Dock 書籤並重載 Dock。編譯中間檔與測試紀錄仍留在 .build。Mac 目錄內需保留 NativeKM 和 NativeKM.command 兩個檔案。打包不啟用登入項。17:39:21 Windows W6 任務 0，NativeKM、ExplorerProbe 與查核的原廠程序 0，原廠 CS Dispatch 仍存在。防火牆三設定檔均啟用且 outbound Block，IPv4 預設路由 0，DenyDeviceClasses=1，執行原則 Restricted。此為 17:39 前的驗收狀態。拔插及原廠程序後續結果見下節，未測重登或公司管控主機。
 
 ### 2026-12-26 W6 重連與 F1
 
@@ -207,3 +236,116 @@ Windows 端另核對前景檔案總管選取的唯一檔案和 CF_HDROP。Ctrl+C
 - ReconnectTests.swift 模擬第一筆登入回覆停滯。舊版 10 秒期間提前處理鍵鼠事件 40 次，新版 0，逾時取消仍生效。.build/w6-recovery-build-180256.log 和 .build/w6-recovery-180538.log 包含離線驗證及隔離 USB 回歸，實際略過一個已完整驗證的前輪回覆。這不能推定所有舊登入失敗都由殘留引起。
 - 以下桌面測試需當輪同意暫時互動排程，剪貼簿暫停。`python3 -B desktop_accept.py --resident --reconnect-f1` 只讓測試自行啟動的 Windows 端正常退出後再啟動，.build/w6-reconnect-desktop-180618.log 兩端序號 163 授權，返回 Mac 成功。
 - `python3 -B desktop_accept.py --resident --hotplug-f1` 須先確認接線、可寫入裝置和實體操作授權。人工拔插與 F1 分開通知。.build/w6-reconnect-desktop-180843.log 在 121 次通知後觀察 Mac USB 移除、Windows 完成要求回報 31，原位重新列舉且 Mac PID 98618 不變。重新登入、連續 35 秒未再斷開後，兩端序號 339 授權，使用者回報成功且記錄顯示返回 Mac。退出時 438 輪結束，後續 hello 零次通知逾時屬於等待下一連線。測試排程移除，18:10:58 核對原廠與測試程序均未在執行，網路隔離維持。單次熱插拔成功未涵蓋上游 Hub 再次意外消失的狀況。
+
+## Finder 單一內建服務（7.0.10 起）
+
+2026-12-27 Mac A5CCDED414 搭配 Windows 9380806A74，紀錄位於 .build/testa5。早期自動化查找選單曾逾時、失去焦點，改為核對合成檔與實際彈出選單。KM 移除後 run-215345.log 顯示 0 筆，重新註冊 run-215412.log 顯示 1 筆。run-215732.log 透過唯一 Finder 項目開啟測試版目的地選擇器，逐層核對後送出，Windows 目的檔 8388637 bytes、SHA-256 相符。run-215830.log 和 21:59:35 回查已還原服務偏好及雙端 7.0.9，其他服務摘要及 Finder 視窗識別碼一致，排程與合成檔均清理。本輪未註冊 Windows 右鍵，亦未驗收從未啟動狀態冷啟動 App。
+
+MacApp/Info.plist 沿用 7.0.9 的應用程式身分、NativeKM 服務埠、sendToWindows 和 public.file-url。只由已連線的 App 提供服務，仍須核對來源、焦點、傳輸狀態、目的地及檔案身分。未改動 Windows 執行檔。下方 9380806A74 的獨立附加服務是先前測試方案。
+
+KM 的註冊及移除按鈕控制使用者的 Finder 服務顯示，保留簽章內的單一服務宣告，不再新增 .service。若偵測到舊測試版的附加服務，只提供明確的舊版清理操作，保留擁有者、連結、目錄結構、完整內容與身分驗證；不符時停用變更。舊版 App 備份不會被改寫或刪除。
+
+顯示切換透過 CFPreferences 的 pbs / NSServicesStatus，僅調整本服務的 ContextMenu 和 ServicesMenu 及既有的對應舊旗標。保留其他項目，寫入前重讀、寫後比對，再要求系統更新服務。此格式並非 Apple 公開保證的開關，仍有系統版本和並行寫入風險。離線模擬不改使用者設定。實機須另取得授權，預存 NativeKM 原項目，驗證只有一筆、實際傳檔、移除後不顯示、重新啟用及復原。勿清空全域服務快取或覆寫其他服務。
+
+## 在 App 內管理檔案右鍵選單（歷史測試版 9380806A74）
+
+- Mac 點選 KM，在面板用「註冊 Finder 右鍵選單」或「移除 Finder 右鍵選單」。此版由 FinderService.swift 管理目前使用者的 ~/Library/Services/NativeKM-SendToWindows.service，沿用 NativeKM 的 sendToWindows 處理程序，只有明確點選才安裝或移除，並要求 macOS 更新服務。7.0.9 的 App 內建宣告及其他版本的快取不在移除範圍內。管理按鈕顯示服務檔案狀態，實際顯示及呼叫仍需核對 Finder。
+- Windows 點選 NativeKM 系統匣，選「註冊右鍵選單」或「移除右鍵選單」。重新開啟時會回讀兩處設定。兩處均不存在才提供註冊，兩處均符合本執行檔、標題、圖示與鍵結構才提供移除。項目不符或不完整時，不自動修復。變更適用下一筆檔案通知。
+- 本機選單管理不等同 Windows 連線期間的瀏覽及傳入許可。實測前另獲授權，保留原有服務、正式版及 Finder 視窗，驗收後僅移除本輪註冊項目。離線紀錄 .build/file-menu-211033.log。舊版的 CLI 管理方式仍可用。
+
+2026-12-27 9380806A74 實測（.build/test93）。run-211631.log 兩端透過 App 註冊。run-211727.log Windows 桌面專用右鍵、資料夾專用右鍵、Ctrl+V 三項均 8388637 bytes、SHA-256 相符。Finder 出現同名的 NativeKM.app 和 NativeKM-SendToWindows.service，pbs 顯示舊版 7.0.8 和新增服務。run-212035.log 明確點選附加服務後未開啟目的地選擇器，Finder 回報服務無法使用，未建立目的檔。未釐清原因，不能視為 Mac 傳送成功。run-212123.log、verify-remove.log、run-212246.log 確認 App 移除兩端新增項目、舊版 Finder 項目仍在、兩端還原 7.0.9。21:23 回查 Finder 視窗識別碼與原先相同，合成檔及暫時排程已清理。
+
+## Finder 右鍵傳送到 Windows（7.0.8 起）
+
+目前組合為 Mac 7.0.11 和 Windows 7.0.10。7.0.7 尚未包含此功能。
+
+1. 從 7.0.9 起，每次連線成功後，Windows 系統匣的「允許 Mac 瀏覽本機資料夾及傳入檔案（本次連線）」預設勾選。可手動取消，F1 切換不會重新開啟，斷線後再次連線會恢復勾選。請只連接信任的 Mac，因為對端可列出本機固定磁碟的可存取資料夾，並以目前使用者權限新增檔案。7.0.8 仍需手動勾選。
+2. 在 Mac Finder 右鍵點選一個檔案，在「服務」選「傳送到 Windows…」。兩端須已連線，鍵鼠留在 Mac，沒有待貼上的 Windows 單檔。
+3. 按兩下開啟磁碟或資料夾，確認上方路徑後按「傳送到此資料夾」。長路徑可停留查看完整提示。每頁最多 128 個資料夾。閒置 60 秒後清單失效，請按「所有磁碟」重選。
+4. 觀察 KM 進度，Windows 寫入並核對目的檔後才回報完成。不需要 Ctrl+V，不覆寫同名檔案。傳送中請勿切換或改動剪貼簿。
+
+USB 協定沿用 W7 的 Mac 控制狀態。動作 5 的請求依序包含操作、列索引、四位元組小端序頁面序號，傳送時另附原有雙欄單檔資訊。操作 0 至 5 依序為磁碟、進入、上層、下一頁、送檔、關閉。Windows 依記憶體中的清單解析索引，不接受遠端路徑。回覆 0 帶分頁旗標、目前路徑及子資料夾名稱（UTF-8，各以 NUL 結尾）。1 至 4 分別表示未授權、拒收、同名、可傳送。請求與回覆分別以方向、當次通道 ID 及內容計算 SHA-256，只檢查完整性，並未提供對端身分認證。資料夾名稱與路徑只供畫面顯示，不寫入診斷紀錄。
+
+沿用單一非空一般檔案、原有檔名限制、固定磁碟、路徑長度、非重新解析點、非離線項目、每框檢查和獨立 10 秒逾時。無寫入權限、路徑過長或目的目錄已變更都可能拒收。原本的 F1 複製貼上不需要開啟此權限。
+
+## Windows 檔案總管原生貼上（實驗紀錄，未通過驗收）
+
+7.0.8 實際使用者回報 Finder「傳送到 Windows…」及複製後 F1 → Ctrl+V 均成功。Windows 滑鼠右鍵「貼上」未觸發傳輸。該版本的 ExplorerPaste 只在驗證前景後接收 WM_HOTKEY。
+
+`virtual_file.hpp` 以 IDataObject 描述一個虛擬檔案，提供 FileGroupDescriptorW、FileContents、僅複製效果及停用雲端與歷程的格式。查詢格式及取得描述不會要求內容。原型只接受非同步操作內第 0 個檔案的 IStream 請求，仍須由提供者驗證。StartOperation 本身無法證明使用者已點貼上。結束或取消後不得再次開啟內容。
+
+`python3 -B pair.py build` 會透過 Windows `--offline` 執行 `virtual_file_tests.hpp`，以合成單檔及私有暫存直接呼叫 COM 介面。離線測試不呼叫 OleSetClipboard。交出資料流不等同目的檔已寫入，不能沿用目前 Ctrl+V 的目的檔完成訊息。
+
+2026-12-27 在 darkroom-win 以獨立的 ShellPasteProbe.cpp 和 ShellPasteUI.cs 驗收。執行 `python3 -B shell_paste_probe.py --replace-with-synthetic` 前需取得當輪一般使用者互動排程和取代 Windows 剪貼簿的授權。測試使用 WM_CONTEXTMENU 開啟檔案總管背景選單，透過 UI Automation 執行內建「貼上」，未模擬 Ctrl+V。只打開並取消選單沒有要求內容。右鍵與工具列先後在兩輪各寫入 1048593 bytes，逐位元組和 SHA-256 相符。同名略過時有非同步操作，沒有要求檔案內容，原檔不變。不能只靠 StartOperation 觸發 USB 下載。這輪未測傳輸途中取消或實體滑鼠。紀錄為 .build/paste-131413.log 和 .build/paste-132017.log，前者工具列失焦，後者使用 --remaining，桌面案例通過但外層清理回傳異常。後續單獨檢查並清理殘留，調整清理重試後尚未重跑整套。
+
+開發版的 Windows 常駐流程在 F1 交接單檔後，由獨立 OLE 執行緒提供虛擬檔案描述。檔案總管要求內容時，核對本機 RPC 呼叫者、前景、主控台、目的資料夾及剪貼簿版本。無法識別呼叫者時拒絕提供內容。Ctrl+V 仍走原快捷鍵流程，兩者以同一個 OfferGate 決定哪一個先取得接收權。Mac 右鍵選擇 Windows 資料夾的操作 5 與此流程分開。
+
+Windows 回覆 6 只允許在控制權已交給 Windows、Mac 單檔資訊仍有效的情況下使用。沿用每框身分與長度檢查、序號、暫存回讀和獨立 10 秒心跳逾時。完成比對採用類別 6、原始雙欄中繼資料和 SHA-256，與快捷鍵的類別 4 分開。通過後從同一個私有檔案控制代碼提供唯讀 IStream。原生貼上的同名操作和目的檔由檔案總管處理，KM 僅確認暫存。請等檔案總管完成才切回，切換、重新複製或中斷會撤銷授權。兩端須使用同版。
+
+不連接裝置時可在本目錄執行以下測試，直接驗證常駐版共用的取檔權限判斷。
+
+```sh
+mkdir -p .build
+clang++ -std=c++17 -Wall -Wextra -Werror -O2 -pthread ShellGateTests.cpp -o .build/gate-tests
+.build/gate-tests
+```
+
+2026-12-27 常駐測試版 2C1E88C4B8 的 Windows 右鍵與工具列未完成傳檔。檔案總管分開執行時沒有註冊 Ctrl+V。與桌面共用程序時，Ctrl+V 由 Mac HID 轉送成功，右鍵與工具列仍未送出取檔要求。Mac 右鍵傳送成功。該輪已還原 7.0.8。
+
+新版 6DF5442FB4 允許分開執行的前景檔案總管，需核對系統 explorer.exe 路徑、主控台工作階段、登入身分、視窗類別與擁有者。桌面仍限原桌面程序。原生內容呼叫只接受桌面或已核對的前景檔案總管，查不到呼叫者身分時拒收。Ctrl+V 及原生貼上仍需通過目的資料夾與路徑驗證。
+
+Windows 系統匣的「原生貼上」顯示最近一筆 Mac 單檔資訊的處理階段，「首次拒收」僅在拒收時顯示，固定原因保留到下一筆。若先有試探讀取而後成功，需同時看處理階段和目的檔。這兩項只在記憶體內保存代碼，不保留檔名、路徑、程序編號或內容。離線紀錄見 .build/recheck-161341.log。
+
+獨立測試結果不代表常駐版已驗收。需另核對原生呼叫者身分是否能取得、延遲剪貼簿版本、同名略過、取消、切回、Windows 工具列與右鍵、Ctrl+V 及 Mac 右鍵送檔。實機需另行授權。
+
+2026-12-27 16:25 6DF5442FB4 搭配 darkroom-win 實體桌面驗收。共用及分開程序的檔案總管皆能註冊 Ctrl+V，從 Mac 轉送按鍵後各有一份 8388637 bytes 合成檔逐位元組及 SHA-256 相符。共用程序首次未寫入，當時未記錄是否已送鍵，加入送鍵確認後複測成功。右鍵及工具列在兩種模式均未寫入，四次系統匣都顯示「已要求內容」及「無作用中 RPC 呼叫」。shell_transfer.hpp 的 explorerCaller 收到 RPC_S_NO_CALL_ACTIVE，shell_clipboard.hpp 的 provide 回傳 E_ACCESSDENIED，早於前景程序核對和 USB 取檔。該輪尚未確定 RPC 呼叫環境為何不可用，不能略過呼叫者驗證。右鍵測試以 WM_CONTEXTMENU 開啟選單，再點選貼上。測後恢復 7.0.8，已核對排程和合成檔清理。紀錄見 .build/test6d/run-161923.log、run-162118.log、run-162406.log。
+
+### Windows 跨程序身分驗證（726796DA81，未部署）
+
+舊版在 OLE 單執行緒單元（STA）直接建立 IDataObject。新版在多執行緒單元（MTA）建立物件，透過 COM 標準封送將代理交給原 STA 發佈。內容要求在 MTA 先查本機 RPC 呼叫程序，再由獨立 STA 查核檔案總管位置。查不到程序或驗證不符仍拒收；不以視窗標題、前景程序或 CoGetCallerTID 推定呼叫者。非同步狀態用原子操作管理，共用暫存控制代碼的串流複本同步讀取。Ctrl+V、逐框守衛及 10 秒心跳期限不變。
+
+依據見 Microsoft [MTA 呼叫與同步](https://learn.microsoft.com/en-us/windows/win32/com/multithreaded-apartments)、[MTA 存續期間](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coincrementmtausage)及 [CoGetCallerTID 安全限制](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-cogetcallertid)。
+
+2026-12-27 `python3 -B pair.py build` 經 build.cmd 在 darkroom-win Session 0 執行獨立測試 ShellCallerTests.exe。測試用匿名管道傳遞測試子程序的 COM 物件參照，再由父程序呼叫 GetData，不使用實際剪貼簿或 USB。紀錄 .build/recheck-163454.log 的 caller 是測試結果碼，不是程序編號。舊 STA 出現 11（RPC_S_NO_CALL_ACTIVE），MTA 得到 0（符合預期程序且驗證 4 bytes），MTA 故意比錯程序得到 13 並拒收。實際貼上結果見下段。
+
+2026-12-27 16:54 測試版 726796DA81 與 darkroom-win 雙端 USB 驗收。檔案總管共用與獨立程序各測右鍵、工具列及 Ctrl+V。兩次 Mac HID Ctrl+V 均在目的地驗證 8388637 bytes 和 SHA-256。四次原生貼上皆已通過呼叫者驗證及 USB 暫存核對，首次拒收為「前景視窗」，均未產生目的檔。共用程序右鍵補測在點選後 1218 ms 觀察到前景轉為同程序、同根擁有者的 #32770 對話框，未判定對話框用途，不能只憑視窗類別放行。紀錄 .build/test72/run-164753.log 與 .build/test72/run-165217.log。已恢復 7.0.8，臨時排程及合成檔已清理。下次實機另行確認。
+
+### 原生貼上時的前景視窗（開發版 7DB2FA6471）
+
+[Microsoft 的對話框說明](https://learn.microsoft.com/en-us/windows/win32/winauto/dialog-box)指出 #32770 是通用對話框類別。726796DA81 的前景紀錄僅有程序及根擁有者相符，未記錄視窗內的控制項，無法回溯確認當時是否為複製進度視窗。
+
+7DB2FA6471 只在原生貼上已取得合法請求並完成暫存驗證後，允許重新核對原始檔案總管資料夾時辨識新出現的進度對話框。須與原資料夾同程序、直接擁有者與根擁有者皆為原視窗、原視窗執行緒相符，且僅有一個標準進度列、可用的取消按鈕和允許的靜態或動畫控制項。既有或被替換的對話框、其他輸入或確認控制項、無法辨識的 DirectUI 均不予放行。此規則不適用於取檔起始、桌面清單、Ctrl+V 或 Mac 右鍵傳送。仍需驗證原目的資料夾路徑和身分、原呼叫者、主控台、剪貼簿版本及傳輸狀態，不從對話框讀取路徑。系統匣「對話框 #32770」只顯示固定的辨識結果，不擷取標題或文字。
+
+2026-12-27 以 Session 0 的隱藏合成對話框驗證辨識邏輯，見 .build/recheck-170934.log。需另行授權後，對實體桌面以合成單檔驗證兩種檔案總管程序模式的右鍵、工具列及 Ctrl+V，核對對話框、拒收原因、目的檔大小及 SHA-256。僅暫存驗證成功不能當作檔案貼上成功。
+
+### 原生貼上的隱藏視窗與 DirectUI（未部署）
+
+7DB2FA6471 實機補測紀錄 `.build/test7d/run-173510.log` 顯示，按下貼上前沒有符合的對話框，552 ms 時已建立但尚未顯示，1683 ms 取得前景，2957 ms 仍是同一視窗。兩次 UI Automation 觀察都有複製提示、合成檔或測試資料夾識別、進度列和取消按鈕，Win32 列舉則見 DirectUIHWND 且沒有標準 IDCANCEL。原本在 GetData 才取樣會把這個已隱藏的視窗當成舊視窗。
+
+開發版在每筆單檔發佈到 OLE 剪貼簿前保存當時的對話框控制代碼（含隱藏視窗），不保存標題。若列舉不完整、超過 256 個，或對話框在基準內，拒絕套用例外。取得內容前仍須由原檔案總管視窗在前景發出合法要求。只有完成 USB 暫存驗證後才可接受其直接擁有、屬於同一程序的進度視窗。綁定後不能改用其他視窗或執行緒，不接受其他程序、目的地或剪貼簿版本。
+
+若出現 DirectUI，MTA 內容處理執行緒會在重查目錄前後，以 UI Automation 核對該對話框及其控制項。需要單一進度列、可用的「取消」或 Cancel 按鈕、複製提示及完整檔名或提示中的完整目的路徑。文字僅在記憶體比對，不用於選擇寫入位置，不寫入紀錄。部分名稱、取代確認、額外按鈕、輸入框、無法識別的語系或控制項及查詢失敗均拒收。原始資料夾仍由 Shell API 查詢並核對身分。系統匣顯示固定診斷。原有 Ctrl+V 與 Mac 右鍵瀏覽流程不使用此例外。
+
+離線測試以隱藏視窗重現取樣時序，並以合成控制項資料驗證 DirectUI 條件。實際檔案總管的控制項、語系與取樣時機需另行實機驗收。測試時應比對目的檔大小與 SHA-256，不以 KM 暫存成功為完成。
+
+## Windows 專用右鍵選單（7.0.10 起）
+
+在 NativeKM 系統匣選「註冊右鍵選單」或「移除右鍵選單」，可管理桌面與資料夾空白處的專用貼上命令。
+
+2026-12-27 CAF925612C 的 .build/testca/run-190944.log 顯示共用和獨立 Explorer 的 Ctrl+V 成功，原生右鍵及工具列四次皆於暫存驗證後拒收「有其他控制項」，確切控制項未定。以下專用命令不接管 Windows 的「貼上」。
+
+- 只有經本人同意才用目標 NativeKM.exe 的 `--enable-file-menu` 註冊。使用同一路徑的 `--disable-file-menu` 移除。建置、離線檢查及正常啟動均不自動註冊。兩個動作都涉及目前使用者登錄檔，需要分別核對執行檔和範圍。
+- HKCU 下 Software\Classes 的 Directory\Background 和 DesktopBackground 各有一個 shell\NativeKM.PasteFile，含標題、Icon 和 command。使用單一交易建立兩個選單，任一已有同名鍵則拒絕。移除前核對兩處結構、位置和全部值。移除命令只刪這兩個專用鍵及其 command，不刪共用父鍵。臨時驗收另記下原本不存在的父鍵，測後只清理由本輪建立且仍無值、無子鍵的父鍵。
+- 從 Mac 複製單一檔案、F1 切出，在桌面或資料夾空白處選「NativeKM｜從 Mac 貼上檔案」。靜態選單在沒有待收檔時也可能顯示。不要切換前景或分頁。啟動參數只指定桌面或資料夾，沒有檔名、路徑。取用啟動時已驗證的前景位置，不能用來指定未開啟的資料夾。這不表示已證明點選當下與命令啟動時的焦點相同。
+- 兩處命令皆符合本執行檔時，新收到的單檔不發佈 OLE 虛擬檔。僅在待收期間提供拒絕遠端的本機具名管道。核對雙方執行檔、工作階段與登入身分、來源 Explorer、視窗、剪貼簿版本及兩次查得的目的地摘要。專用命令與 Ctrl+V 共用類別 4、目的地鎖定、傳輸、進度、雜湊及防覆寫檢查。原生右鍵和工具列仍由 Windows 處理，不用於這個流程。
+- `python3 -B pair.py build` 的 Windows 離線測試使用合成位置、實際本機管道和同一程序的測試端點，不寫登錄檔。紀錄 .build/file-menu-200637.log。實機驗收另需授權，離線結果不涵蓋 Explorer 啟動程序身分與前景焦點。
+
+2026-12-27 34E483B73B 實測見 .build/test34/run-201409.log、run-201511.log。Ctrl+V 的 8388637 bytes 大小、SHA-256 相符。桌面和資料夾選單都顯示，點選後 ConsoleWindowClass 短暫取得前景，Mac 未收到貼上要求。尚未確認命令實際拒收點。run-201658.log 確認選單、臨時工作與合成檔清理及 7.0.8 還原。
+
+2026-12-27 測試版 5B060FAA48 改用 Windows GUI 子系統和 mainCRTStartup，選單啟動不再先建立主控台再隱藏。pair.py 透過 PowerShell 管線等待 Windows 工具輸出。離線測試紀錄 .build/file-menu-205506.log。Session 0 使用 CreateProcessW 直接啟動兩個命令，未指定隱藏視窗，兩者都通過 GetConsoleWindow 檢查並於工作階段驗證拒收，未接觸桌面或登錄檔。這不證明舊版唯一失敗原因是主控台。實機要另行同意，核對前景切換及目的檔 SHA-256，測後還原 7.0.9。
+
+專用選單程序的結束碼 0 只表示收到要求的確認。30–36 依序為主控台、工作階段、註冊、找不到常駐視窗、常駐身分、前景、目的地類型。37–44 依序為父程序、目錄、管道開啟、伺服端、狀態變動、寫入、等待逾時及回覆異常。常駐端系統匣只顯示本機接收結果，無法顯示送達前的用戶端錯誤。45–50 依序為用戶端身分、舊程序、檔案總管身分、目的地綁定、回覆寫入及封包。診斷不保存實際檔名、路徑或內容。
+
+Finder 驗收每次收尾（含失敗）須先關閉本輪專用測試視窗並回查，再移除合成檔與目錄。若先移除目錄，視窗會跳到 tmp。勿以 tmp 為條件批次關閉，勿關閉使用者原有視窗。下次使用 .build/test34/Input.swift 對應的 TestInput，勿沿用 test6d 的舊執行檔。新版收尾已在下列三次測試確認。
+
+2026-12-27 5B060FAA48 於 darkroom-win 暫時註冊選單後，Mac Finder 複製、F1 切換、Windows 桌面專用右鍵、資料夾專用右鍵及 Ctrl+V 各驗收一份 8388637 bytes 合成檔，目的檔逐位元組與 SHA-256 相符。兩次只開啟選單再取消均未取檔，點選後 menuExit=0，三次結束後 Finder 視窗識別碼均與測前一致。.build/test5b/run-210345.log、run-210418.log、run-210529.log 記錄註冊、驗收及還原。21:06 回查兩端 7.0.9，選單與新增空白父鍵、排程、合成檔、測試 App 已移除。未驗收原生右鍵、工具列或公司電腦，未正式部署專用選單。

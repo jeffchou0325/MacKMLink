@@ -3,6 +3,7 @@
 #include "filelink.hpp"
 #include "login.hpp"
 #include "resident.hpp"
+#include "virtual_file_tests.hpp"
 #include <fstream>
 using namespace km;
 struct Mock {
@@ -70,6 +71,11 @@ static void vectorTest(uint32_t id){
 }
 int main(int argc,char **argv){
     try {
+        if(argc==2 && (!strcmp(argv[1],"--enable-file-menu") || !strcmp(argv[1],"--disable-file-menu"))){
+            w6::pasteMenu::configure(!strcmp(argv[1],"--enable-file-menu"));return 0;
+        }
+        if(argc==2 && (!strcmp(argv[1],"--paste-folder") || !strcmp(argv[1],"--paste-desktop")))
+            return int(w6::pasteMenu::invoke(!strcmp(argv[1],"--paste-desktop")));
         if(argc==2 && (!strcmp(argv[1],"--enable-login") || !strcmp(argv[1],"--disable-login"))){
             w6::loginAt(w6::known(FOLDERID_Startup),!strcmp(argv[1],"--enable-login"));return 0;
         }
@@ -79,6 +85,7 @@ int main(int argc,char **argv){
         std::string mode=argv[1];
         if(argc==3){
             auto id=runID(argv[2]);
+            if(mode=="--direct-test"){w6::run(id,false,true);return 0;}
             if(mode=="--resident-test" || mode=="--resident-desktop-test"){
                 if(mode=="--resident-desktop-test"){
                     require(w3::consoleReady(),"desktop");
@@ -133,11 +140,15 @@ int main(int argc,char **argv){
             Session link(locate());
             puts("PASS WinUSB open");
         }else if(mode=="--offline"){
+            for(int size:{16,32,64,128,256})require(w6::appIcon(size)!=nullptr,"appIcon");
+            puts("PASS W6 embedded icon");
+            require(w6::encodeProgress(0,1,false)==-1 && w6::encodeProgress(1,2,true)==51 &&
+                    w6::encodeProgress(4294967296ULL,4294967296ULL,false)==-101,"progressDirection");
             selftest();
             w2::tests();
             w3::tests();
             clip::tests();
-            w5::tests();w6::tests();w6::loginTests();
+            w5::tests();w6::tests();w6::loginTests();w6::pasteTests();w6::pasteMenu::tests();w6::folderTests();shellfile::tests();
             std::vector<uint8_t> b={9,2,46,0,1,1,0,128,50,9,4,5,0,4,255,0,0,0};
             for(int a:{8,137,10,139})b.insert(b.end(),{7,5,uint8_t(a),2,0,2,0});
             require(valid(parseConfig(b.data(),b.size())),"fixture");

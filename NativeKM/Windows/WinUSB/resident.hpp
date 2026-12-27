@@ -1,10 +1,15 @@
 #pragma once
 #include "filelink.hpp"
+#include "shell_transfer.hpp"
 #include "cliplink.hpp"
 #include <atomic>
 #include <thread>
 #include <future>
 #include <shellapi.h>
+#include <commctrl.h>
+#include <UIAutomation.h>
+#include <ktmw32.h>
+#pragma comment(lib,"KtmW32.lib")
 namespace km::w6 {
 inline Bytes packet(uint32_t id,uint32_t seq,uint8_t kind,uint8_t mode,uint8_t status,bool win){
     auto b=w2::pulse(id,seq,win);
@@ -15,7 +20,7 @@ inline bool validStart(const Bytes &b,uint8_t kind){
     if(b.size()!=63)return false;
     auto id=word(b.data()+2);
     auto mode=b[11];
-    return id && (mode==2 || (kind==0xe6 ? mode==6 || mode==7 : mode<=1)) &&
+    return id && (mode==2 || ((kind==0xe6 || kind==0xf6) && mode==9) || (kind==0xe6 ? mode==6 || mode==7 : mode<=1)) &&
            b==packet(id,0,kind,mode,0,false);
 }
 inline void tests(){
@@ -53,7 +58,142 @@ inline void tests(){
 }
 inline std::atomic<bool> quitting{false};
 inline std::atomic<int> state{0};
+enum class PasteStatus {idle,needFocus,desktop,folder,busy,changed,received,sent,noGesture,failed,clipboardBusy,collision,shellPending,shellVerified};
+inline std::atomic<PasteStatus> pasteStatus{PasteStatus::idle};
+// Independent of pasteStatus: a focus poll or return to Mac cannot erase a refusal.
+inline std::shared_ptr<shellfile::Trace> lastShellTrace;
+namespace pasteMenu {
+inline void appendStatus(HMENU menu);
+inline void appendRegistration(HMENU menu);
+inline void handleRegistration(HWND window,int choice);
+}
+inline void appendShellTrace(HMENU menu){
+    const auto trace=std::atomic_load(&lastShellTrace);
+    if(!trace)return;
+    static constexpr const wchar_t *steps[]={
+        L"準備中",L"已發佈，未要求內容",L"已開始操作",L"已要求內容",L"等待取檔",L"接收中",
+        L"暫存已驗證",L"已交付資料流",L"檔案總管已讀取",L"未取內容即結束",L"使用 Ctrl+V"};
+    static constexpr const wchar_t *reasons[]={
+        L"",L"OLE 初始化",L"剪貼簿發佈",L"剪貼簿變更",L"內容格式",L"檔案索引",L"資料媒介",
+        L"尚未開始非同步操作",L"無作用中 RPC 呼叫",L"查詢 RPC 失敗",L"無呼叫程序",
+        L"前景視窗",L"檔案總管身分",L"呼叫者不符",L"工作階段",L"取檔狀態",L"目的資料夾",
+        L"目的地變更",L"取檔已取消",L"資料流交付",L"暫存讀取"};
+    static_assert(std::size(steps)==size_t(shellfile::Step::hotkey)+1);
+    static_assert(std::size(reasons)==size_t(shellfile::Refusal::read)+1);
+    const auto reason=trace->first.load();
+    wchar_t label[100]{};
+    swprintf_s(label,L"原生貼上：%s",steps[size_t(trace->step.load())]);
+    AppendMenuW(menu,MF_STRING|MF_DISABLED,0,label);
+    static constexpr const wchar_t *dialogs[]={
+        L"",L"擁有者不符",L"既有或已替換",L"未見標準進度列",L"未見取消按鈕",
+        L"有其他控制項",L"DirectUI，未確認用途",L"狀態變更",L"同源進度列與取消按鈕",
+        L"無法核對 UI Automation",L"缺少複製提示",L"缺少本次檔案或目的地識別",L"DirectUI 複製進度符合"};
+    static_assert(std::size(dialogs)==size_t(shellfile::Dialog::directMatched)+1);
+    const auto dialog=trace->dialog.load();
+    if(dialog!=shellfile::Dialog::none){
+        swprintf_s(label,L"對話框 #32770：%s",dialogs[size_t(dialog)]);
+        AppendMenuW(menu,MF_STRING|MF_DISABLED,0,label);
+    }
+    if(reason!=shellfile::Refusal::none){
+        swprintf_s(label,L"首次拒收：%s",reasons[size_t(reason)]);
+        AppendMenuW(menu,MF_STRING|MF_DISABLED,0,label);
+    }
+}
+inline std::atomic<bool> allowFolders{false};
 inline std::atomic<bool> approved{false};
+// One atomic snapshot: direction and fraction cannot refer to different frames.
+// Only the tray thread creates or paints windows. The USB loop never waits on it.
+inline std::atomic<int> progressValue{0};
+inline std::atomic<unsigned> progressGeneration{0};
+inline void beginTransfer(bool sending){
+    progressValue=sending?1:-1;
+    ++progressGeneration;
+}
+inline int encodeProgress(uint64_t done,uint64_t total,bool send){
+    require(total && done<=total && total<=UINT64_MAX/100,"progressBounds");
+    return (send?1:-1)*(1+int(done*100/total));
+}
+struct ProgressView {
+    HWND box=nullptr,label=nullptr,bar=nullptr;
+    HFONT font=nullptr;
+    int last=0;
+    unsigned generation=0;
+    ULONGLONG hideAt=0;
+    ProgressView(){
+        INITCOMMONCONTROLSEX init{sizeof(init),ICC_PROGRESS_CLASS};
+        if(!InitCommonControlsEx(&init))return;
+        RECT r{};
+        if(!SystemParametersInfoW(SPI_GETWORKAREA,0,&r,0))return;
+        auto instance=GetModuleHandleW(nullptr);
+        // A STATIC parent would draw its own caption behind the children.
+        WNDCLASSW wc{};
+        wc.hInstance=instance;
+        wc.lpszClassName=L"NativeKM.Transfer";
+        wc.lpfnWndProc=DefWindowProcW;
+        wc.hbrBackground=GetSysColorBrush(COLOR_BTNFACE);
+        if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return;
+        NONCLIENTMETRICSW metrics{};metrics.cbSize=sizeof(metrics);
+        if(SystemParametersInfoW(SPI_GETNONCLIENTMETRICS,sizeof(metrics),&metrics,0))
+            font=CreateFontIndirectW(&metrics.lfMessageFont);
+        auto dc=GetDC(nullptr);
+        if(!dc)return;
+        auto old=font?SelectObject(dc,font):nullptr;
+        RECT sample{};
+        DrawTextW(dc,L"Windows → Mac    100%   請先不要切換",-1,&sample,DT_CALCRECT|DT_SINGLELINE|DT_NOPREFIX);
+        if(old)SelectObject(dc,old);
+        ReleaseDC(nullptr,dc);
+        const int pad=std::max(16,int(sample.bottom));
+        const int width=std::max(340,int(sample.right)+4*pad);
+        const int height=5*pad;
+        box=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TRANSPARENT,
+            wc.lpszClassName,L"NativeKM.Transfer",WS_POPUP|WS_BORDER|WS_CLIPCHILDREN,
+            r.right-width-pad,r.bottom-height-pad,width,height,nullptr,nullptr,instance,nullptr);
+        if(!box)return;
+        SetLayeredWindowAttributes(box,0,250,LWA_ALPHA);
+        label=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_CENTER|SS_CENTERIMAGE|SS_NOPREFIX,
+            pad,pad/2,width-2*pad,2*pad,box,nullptr,instance,nullptr);
+        if(font && label)SendMessageW(label,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+        bar=CreateWindowExW(0,PROGRESS_CLASSW,L"",WS_CHILD|WS_VISIBLE|PBS_SMOOTH,
+            pad,3*pad,width-2*pad,pad,box,nullptr,instance,nullptr);
+    }
+    ~ProgressView(){if(box)DestroyWindow(box);if(font)DeleteObject(font);}
+    void tick(){
+        if(!box || !label || !bar)return;
+        const auto current=progressGeneration.load();
+        int value=progressValue.load();
+        bool fresh=current!=generation;
+        if(!fresh && value==last){
+            if(hideAt && GetTickCount64()>=hideAt){ShowWindow(box,SW_HIDE);hideAt=0;}
+            return;
+        }
+        generation=current;
+        last=value;
+        int step=std::abs(value)-1;
+        wchar_t text[100]{};
+        if(step==104)wcscpy_s(text,L"暫存已驗證，請確認檔案總管結果");
+        else if(step==103)wcscpy_s(text,L"已有同名檔案，未覆寫");
+        else if(step==102)wcscpy_s(text,L"NativeKM   傳輸已中止");
+        else if(step==101)wcscpy_s(text,value<0?L"Mac → Windows   已寫入目的檔":L"Windows → Mac   傳輸已驗證");
+        else if(step==100)wcscpy_s(text,L"NativeKM   正在核對內容");
+        else swprintf_s(text,L"%s    %d%%   請先不要切換",value>0?L"Windows → Mac":L"Mac → Windows",step);
+        SetWindowTextW(label,text);
+        SendMessageW(bar,PBM_SETPOS,WPARAM(step>=102?0:std::min(step,100)),0);
+        if(fresh || !IsWindowVisible(box) || IsIconic(box) || step>=101){
+            MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
+            RECT bounds{};
+            if(GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(),MONITOR_DEFAULTTOPRIMARY),&monitor)
+                && GetWindowRect(box,&bounds)){
+                const auto &area=monitor.rcWork;
+                if(IsIconic(box))ShowWindow(box,SW_SHOWNOACTIVATE);
+                SetWindowPos(box,HWND_TOPMOST,std::max(area.left,area.right-(bounds.right-bounds.left)-16),
+                    std::max(area.top,area.bottom-(bounds.bottom-bounds.top)-16),0,0,
+                    SWP_SHOWWINDOW|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+                RedrawWindow(box,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+            }else ShowWindow(box,SW_SHOWNOACTIVATE);
+        }
+        hideAt=step>=101?GetTickCount64()+6000:0;
+    }
+};
 // Voluntary close for the verified, same-session OTi application window only.
 // Fail closed on an unknown install or a hidden/background-only launcher.
 inline BOOL CALLBACK closeOTi(HWND window,LPARAM context){
@@ -85,12 +225,26 @@ inline LRESULT CALLBACK trayProc(HWND w,UINT msg,WPARAM a,LPARAM b){
         if(!menu)return 0;
         const wchar_t *labels[]={L"等待 USB 或 Mac",L"請先退出原廠 KMLink",L"已連線",L"單檔傳輸",L"等待本機桌面解鎖"};
         AppendMenuW(menu,MF_STRING|MF_DISABLED,0,approved?labels[state.load()]:L"登入啟動 · 尚未允許連線");
+        const wchar_t *pasteLabels[]={L"",L"單檔：等待桌面或資料夾取得焦點",L"單檔：桌面已就緒，請按 Ctrl+V",
+            L"單檔：資料夾已就緒，請按 Ctrl+V",L"單檔：Ctrl+V 註冊失敗",L"單檔：剪貼簿已變更，已取消",
+            L"單檔：已收到 Ctrl+V",L"單檔：已驗證並寫入目的檔",L"單檔：切回前未收到 Ctrl+V",L"單檔：傳輸中斷",
+            L"單檔：已寫入，剪貼簿忙碌",L"單檔：已有同名檔案，未覆寫",
+            L"單檔：檔案總管已要求內容",L"單檔：暫存已驗證，請確認檔案總管結果"};
+        auto lastPaste=pasteStatus.load();
+        if(lastPaste!=PasteStatus::idle)AppendMenuW(menu,MF_STRING|MF_DISABLED,0,pasteLabels[static_cast<unsigned>(lastPaste)]);
+        appendShellTrace(menu);
+        pasteMenu::appendStatus(menu);
+        if(state==2 && approved)AppendMenuW(menu,MF_STRING|(allowFolders?MF_CHECKED:MF_UNCHECKED),
+            4,L"允許 Mac 瀏覽本機資料夾及傳入檔案（本次連線）");
+        pasteMenu::appendRegistration(menu);
         if(!approved)AppendMenuW(menu,MF_STRING,3,L"允許本次登入連線與同步");
         if(state==1)AppendMenuW(menu,MF_STRING,2,L"請原廠正常退出");
         AppendMenuW(menu,MF_STRING,1,L"結束 NativeKM");
         POINT pt{};GetCursorPos(&pt);SetForegroundWindow(w);
         int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,pt.x,pt.y,0,w,nullptr);
         DestroyMenu(menu);
+        if(choice==5 || choice==6)pasteMenu::handleRegistration(w,choice);
+        if(choice==4 && state==2 && approved && w3::consoleReady())allowFolders=!allowFolders;
         if(choice==3 && w3::consoleReady())approved=true;
         if(choice==2 && state==1)requestHandoff();
         if(choice==1)quitting=true;
@@ -99,21 +253,28 @@ inline LRESULT CALLBACK trayProc(HWND w,UINT msg,WPARAM a,LPARAM b){
     if(msg==WM_CLOSE){quitting=true;return 0;}
     return DefWindowProcW(w,msg,a,b);
 }
+inline HICON appIcon(int pixels){
+    return static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101),
+                                         IMAGE_ICON,pixels,pixels,LR_SHARED));
+}
 inline void tray(){
     WNDCLASSW wc{};wc.hInstance=GetModuleHandleW(nullptr);wc.lpfnWndProc=trayProc;wc.lpszClassName=L"NativeKM.Resident";
+    wc.hIcon=appIcon(GetSystemMetrics(SM_CXICON));
     HWND window=RegisterClassW(&wc)?CreateWindowExW(0,wc.lpszClassName,L"NativeKM",0,0,0,0,0,nullptr,nullptr,wc.hInstance,nullptr):nullptr;
     NOTIFYICONDATAW icon{};icon.cbSize=sizeof(icon);icon.hWnd=window;icon.uID=1;
     icon.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;icon.uCallbackMessage=WM_APP+1;
-    icon.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+    icon.hIcon=appIcon(GetSystemMetrics(SM_CXSMICON));
     wcscpy_s(icon.szTip,L"NativeKM");
-    if(!window || !Shell_NotifyIconW(NIM_ADD,&icon)){quitting=true;return;}
+    if(!window || !icon.hIcon || !Shell_NotifyIconW(NIM_ADD,&icon)){quitting=true;return;}
     if(auto console=GetConsoleWindow()){
         DWORD pid=0;GetWindowThreadProcessId(console,&pid);
         DWORD processes[2]{};
         if(GetConsoleProcessList(processes,2)==1 && processes[0]==GetCurrentProcessId())ShowWindow(console,SW_HIDE);
     }
     MSG msg{};
+    ProgressView display;
     while(!quitting){
+        display.tick();
         if(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
         else Sleep(40);
     }
@@ -140,7 +301,8 @@ inline void preparation(Session &link,uint32_t id,uint8_t mode,bool test,std::at
     }
     throw Failure{"prepareTimeout",0};
 }
-inline void run(uint32_t testSeed=0,bool desktop=false){
+#include "direct.hpp"
+inline void run(uint32_t testSeed=0,bool desktop=false,bool directTest=false){
     bool test=testSeed!=0;
     uint8_t kind=test?(desktop?0xf7:0xf6):0xe6;
     Handle mutex(CreateMutexW(nullptr,FALSE,L"Local\\NativeKM.W6"));
@@ -183,7 +345,8 @@ inline void run(uint32_t testSeed=0,bool desktop=false){
                 auto candidate=word(&b[2]);
                 require(candidate!=id && last!=candidate && (!test || last || candidate==testSeed),"residentSession");
                 id=candidate;mode=b[11];
-                if(test)require(mode==std::array<uint8_t,4>{2,0,1,2}[phase],"residentPhase");
+                if(directTest)require(mode==9,"directMode");
+                else if(test)require(mode==std::array<uint8_t,4>{2,0,1,2}[phase],"residentPhase");
                 uint32_t nonce=0;
                 require(!BCryptGenRandom(nullptr,reinterpret_cast<PUCHAR>(&nonce),4,BCRYPT_USE_SYSTEM_PREFERRED_RNG) && nonce,"nonce");
                 b=packet(id,nonce,kind,mode,1,true);
@@ -193,7 +356,11 @@ inline void run(uint32_t testSeed=0,bool desktop=false){
             }
             require(!quitting,"residentExit");
             last=id;
-            if(mode==2){
+            if(mode==9){
+                w5::alignChannel(link,id,9);
+                directLoop(link,id,test,pending);
+                if(test)return;
+            }else if(mode==2){
                 stage="align";
                 w5::alignChannel(link,id,2);
                 state=2;
@@ -206,6 +373,11 @@ inline void run(uint32_t testSeed=0,bool desktop=false){
             if(test && ++phase==4){puts("PASS W6 windows cycles=4 files=2");return;}
         }catch(const Failure &error){
             pending={};
+            if(!strcmp(error.where,"pasteCollision")){
+                pasteStatus=PasteStatus::collision;
+                progressValue=104;
+            }else if(std::abs(progressValue.load())<=101 && progressValue.load()!=0)progressValue=103;
+            if(pasteStatus==PasteStatus::received || pasteStatus==PasteStatus::shellPending)pasteStatus=PasteStatus::failed;
             progress.report();
             if(inject && progress.sent==5 && !strcmp(error.where,"transferTimeout") && error.code==WAIT_TIMEOUT){
                 inject=false;

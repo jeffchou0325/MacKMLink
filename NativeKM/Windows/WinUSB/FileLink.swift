@@ -47,6 +47,7 @@ final class FileChannel {
     let usb:Transport
     let id:UInt32, mode:UInt8
     var deadline:Double, guardAt:Double
+    var pump:(() throws -> Void)?
     var seq:UInt32=0
     init(_ usb:Transport,_ id:UInt32,_ mode:UInt8) throws {
         self.usb=usb; self.id=id; self.mode=mode
@@ -58,6 +59,7 @@ final class FileChannel {
     @discardableResult func io(_ ops:[OperationSlot]) throws -> [UInt8] {
         var b=[UInt8](), pending=[OperationSlot]()
         defer { for op in pending where op.result==nil {usb.cancel(op.pipe)} }
+        try pump?()
         for op in ops {
             if op.pipe==2 {op.classifyReply={ raw in b=Array(raw); return (nil,"file") }}
             if usb.now>=guardAt { try usb.ensureVendorStopped(); guardAt=usb.now+1 }
@@ -68,6 +70,7 @@ final class FileChannel {
         while ops.contains(where:{$0.result==nil}) {
             for op in ops {try op.check()}
             guard usb.now<deadline else {throw TrialError.timeout}
+            try pump?()
             usb.poll(maxWaitMs:5)
         }
         for op in ops {
@@ -161,7 +164,7 @@ final class FileChannel {
     }
 }
 
-private final class Stage {
+final class Stage {
     let root:String
     let fd:Int32
     var leaf=".part"
@@ -317,6 +320,7 @@ private let modes=["--file-test","--file-back","--file-large","--file-backlarge"
 }
 
 func fileTests() throws {
+    try desktopCopyTest()
     guard !FileOffer.validSize(0),!FileOffer.validSize((Int(UInt32.max)-7)*Fragment.capacity+1),
           FileOffer.validSize((Int(UInt32.max)-7)*Fragment.capacity) else {throw W5Error.fixture}
     let frame=try FileFrame(Fragment.parse(fixture(123,2,reply:false)))

@@ -20,7 +20,7 @@ def build(name,exe):
     pair.run(pair.SCP+[src,pair.HOST+':'+name+'/'])
     result=pair.powershell(pair.checked(name,exe)+rf"""
 if((Get-FileHash ExplorerProbe.cs).Hash -ne '{pair.digest(src)}'){{exit 8}}
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /r:Microsoft.CSharp.dll /r:System.Windows.Forms.dll ExplorerProbe.cs
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /codepage:65001 /r:System.Drawing.dll /target:winexe /r:Microsoft.CSharp.dll /r:System.Windows.Forms.dll ExplorerProbe.cs
 if($LASTEXITCODE){{exit 9}}
 (Get-FileHash ExplorerProbe.exe).Hash""")
     if not pair.re.fullmatch('[A-F0-9]{64}',result):
@@ -39,15 +39,15 @@ def bridge_id():
 def test(name,exe,probe,dest,resident=False,manual=False,reopen=False,hotplug=False):
     desktop_test.verify(name,exe)
     seed=f'{secrets.randbelow(0xffffffff)+1:08x}'
-    task=('NativeKM-W6-' if resident else 'NativeKM-W5-')+secrets.token_hex(8)
+    task=('NativeKM-W7-' if resident else 'NativeKM-W5-')+secrets.token_hex(8)
     args=seed+' '+dest+(' resident' if resident else '')
-    print(('W6' if resident else 'W5')+' desktop destination='+dest+' temporary task='+task,flush=True)
+    print(('W7' if resident else 'W5')+' desktop destination='+dest+' temporary task='+task,flush=True)
     prefix=pair.remote_dir(name)+rf"""
 $tn='{task}'
 $binary=(Resolve-Path -LiteralPath '.\ExplorerProbe.exe').Path
 """
     def mac(pid,action):
-        sp.run([MAC,seed,("mac" if dest=="keys" else dest),str(pid),action],check=True,timeout=35)
+        sp.run([MAC,seed,("mac" if dest=="keys" else dest),str(pid),action]+(["direct"] if resident else []),check=True,timeout=35)
     def remote(code):
         return pair.powershell(prefix+code)
     mac(os.getpid(),'prepare')
@@ -80,8 +80,10 @@ for($i=0;$i -lt 300;$i++){{
                 while time.monotonic()<end and select.select([peer.stdout],[],[],max(0,end-time.monotonic()))[0]:
                     raw=peer.stdout.readline()
                     if not raw:break
-                    if raw.startswith((b'W3 ready hotkey=',b'W3 mac grants=',b'W6 negotiated mode=',b'W6 link stopped',b'W6 reconnect reason=',b'W6 route ',b'W6 data aligned',b'W4 connected mode=')):
+                    if raw.startswith((b'W3 ',b'W7 ',b'W3 ready hotkey=',b'W3 mac grants=',b'W6 negotiated mode=',b'W6 link stopped',b'W6 reconnect reason=',b'W6 route ',b'W6 data aligned',b'W4 connected mode=')):
                         print(raw.decode().strip(),flush=True)
+                    if raw.startswith(b'W7 paste requested') and label!='W7 paste requested':
+                        raise SystemExit('Unexpected file transfer')
                     if raw.startswith(label.encode()):
                         print('observed '+label,flush=True)
                         return
@@ -89,7 +91,7 @@ for($i=0;$i -lt 300;$i++){{
             if not select.select([peer.stdout],[],[],30)[0] or not peer.stdout.readline().startswith(label):
                 raise SystemExit('Mac preparation refused')
         if resident:
-            line('W4 connected mode=paused')
+            line('W7 ready')
             if dest=='keys':
                 if hotplug:
                     previous=bridge_id()
@@ -107,8 +109,8 @@ for($i=0;$i -lt 300;$i++){{
                             break
                         time.sleep(0.35)
                     else:raise SystemExit('No confirmed device change')
-                    line('W6 link stopped')
-                    line('W4 connected mode=paused')
+                    line('W6 reconnect reason=')
+                    line('W7 ready')
                     # A second disappearance after a successful login was seen previously.
                     until=time.monotonic()+35
                     while time.monotonic()<until:
@@ -120,8 +122,8 @@ for($i=0;$i -lt 300;$i++){{
                     print('USB stable 35 seconds',flush=True)
                 if reopen:
                     remote("New-Item -ItemType File -Path 'W5-"+seed+".reopen' | Out-Null")
-                    line("W6 link stopped")
-                    line("W4 connected mode=paused")
+                    line("W6 reconnect reason=")
+                    line("W7 ready")
                     if remote("if(Test-Path 'W5-"+seed+".reopened'){'ok'}")!='ok':
                         raise SystemExit("Unexpected reconnect")
                 if manual:print("W6 physical F1 ready",flush=True)
@@ -129,20 +131,77 @@ for($i=0;$i -lt 300;$i++){{
                 line('W3 controlling Windows')
                 if not manual:mac(peer.pid,'switch')
                 line('W3 returned to Mac')
-            if dest!='keys':mac(peer.pid,'file')
-        if dest=='win':
-            line('FINDER_COPY_READY')
-            mac(peer.pid,'copy')
-            line('Selected file confirmation pending')
-        if dest!='keys':mac(peer.pid,'consent')
-        if resident:
-            if dest!='keys':
-                line('PASS W5 mac name size sha256 logout')
-                line('W4 connected mode=paused')
+            else:
+                if dest=='mac':
+                    for kind,number in [('text',1),('image',2)]:
+                        mac(peer.pid,kind+'Out')
+                        mac(peer.pid,'directSwitch')
+                        line('W7 completed kind='+str(number))
+                        line('W3 controlling Windows')
+                        if remote(rf'''
+for($i=0;$i -lt 80;$i++){{
+ if(Test-Path 'W5-{seed}.{kind}'){{'verified';exit 0}}
+ if(Test-Path 'W5-{seed}.result'){{break}}
+ Start-Sleep -Milliseconds 100
+}}
+''')!='verified':
+                            raise SystemExit('Explorer '+kind+' read failed')
+                        if kind=='image':
+                            info=remote(f"Get-Content 'W5-{seed}.format'")
+                            if pair.re.fullmatch(r'[A-Za-z0-9= -]{1,100}',info):print(info)
+                        mac(peer.pid,'directSwitch')
+                        line('W7 completed kind='+str(number))
+                        mac(peer.pid,kind+'In')
+                        print('PASS W7 desktop both directions '+kind)
+                if dest=='win':
+                    mac(peer.pid,'copy')
+                mac(peer.pid,'directSwitch')
+                if dest=='win':
+                    line('W7 offer only')
+                line('W3 controlling Windows')
+                time.sleep(0.5)
+                while select.select([peer.stdout],[],[],0)[0]:
+                    early=peer.stdout.readline()
+                    if not early or early.startswith((b'W7 paste requested',b'W7 completed',b'W6 reconnect')):
+                        raise SystemExit('Premature transfer or restart')
+                remote(f"New-Item -ItemType File -Path 'W5-{seed}.act' | Out-Null")
+                if dest=='win':
+                    line('W7 paste requested')
+                    mac(peer.pid,'motion')
+                if remote(rf"""
+for($i=0;$i -lt 150;$i++){{
+ if(Test-Path 'W5-{seed}.acted'){{'acted';exit 0}}
+ if(Test-Path 'W5-{seed}.result'){{break}}
+ Start-Sleep -Milliseconds 200
+}}
+""")!='acted':
+                    raise SystemExit('Explorer gesture failed')
+                if dest=='mac':
+                    mac(peer.pid,'directSwitch')
+                    line('W7 offer only')
+                    try:
+                        mac(peer.pid,'directPaste')
+                    except sp.CalledProcessError:
+                        while select.select([peer.stdout],[],[],0)[0]:
+                            diag=peer.stdout.readline()
+                            if not diag:break
+                            if diag.startswith((b'W7 ',b'W6 reconnect')):print(diag.decode().strip())
+                        raise
+                    line('W7 paste requested')
+                line('W7 completed kind=4')
+                if dest=='win':
+                    observed=remote(f"Get-Content 'W5-{seed}.hid'")
+                    print('Windows HID during copy:',observed if observed in ('both','mouse','control','none') else 'unknown')
+                    if observed!='both':raise SystemExit('HID observation incomplete')
             mac(peer.pid,'quit')
             if peer.wait(timeout=15):raise SystemExit('Mac exit failed')
             remote("New-Item -ItemType File -Path 'W5-"+seed+".sent' | Out-Null")
         else:
+            if dest=='win':
+                line('FINDER_COPY_READY')
+                mac(peer.pid,'copy')
+                line('Selected file confirmation pending')
+            mac(peer.pid,'consent')
             line('W5 local consent')
             if remote(rf"""
 for($i=0;$i -lt 100;$i++){{
@@ -162,7 +221,7 @@ for($i=0;$i -lt 100;$i++){{
             out,_=peer.communicate('go\n',timeout=45)
             if peer.returncode or 'PASS W5 mac name size sha256 logout' not in out:
                 raise SystemExit('USB transfer incomplete')
-        if dest=='mac':
+        if dest=='mac' and not resident:
             mac(peer.pid,'paste')
         if dest!='keys':mac(peer.pid,'verify')
         result=remote(rf"""
@@ -174,7 +233,7 @@ if((Get-ScheduledTaskInfo -TaskName $tn).LastTaskResult -eq 0 -and (Get-Content 
 """)
         if result!='verified':
             raise SystemExit('Explorer verification incomplete')
-        print('PASS W6 F1 lease and return' if dest=='keys' else 'PASS Finder Explorer USB disk name size SHA256 destination='+dest,flush=True)
+        print('PASS W7 F1 lease and return' if dest=='keys' else 'PASS Finder Explorer USB disk name size SHA256 destination='+dest,flush=True)
     finally:
         if peer and peer.poll() is None:
             if resident:

@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import secrets
+import struct
 import subprocess as sp
 import sys
 import tempfile
@@ -17,11 +18,11 @@ BASE = Path(__file__).resolve().parent
 HOST = 'darkroom-win'
 PS = Path.home()/'.local/bin/darkroom-ps'
 ENV = dict(os.environ, DARKROOM_HOST=HOST)
-FILES = ['main.cpp','usb.hpp','session.hpp','wire.hpp','lifecycle.hpp','switch.hpp','caps.hpp','clipwire.hpp','clipboard.hpp','cliplink.hpp','filelink.hpp','resident.hpp','login.hpp','build.cmd']
+FILES = ['main.cpp','ShellCallerTests.cpp','usb.hpp','session.hpp','wire.hpp','lifecycle.hpp','switch.hpp','caps.hpp','clipwire.hpp','clipboard.hpp','cliplink.hpp','filelink.hpp','resident.hpp','direct.hpp','paste_menu.hpp','folders.hpp','shell_clipboard.hpp','shell_transfer.hpp','shell_gate.hpp','shell_progress.hpp','virtual_file.hpp','virtual_file_tests.hpp','login.hpp','NativeKM.rc','.build/NativeKM.ico','build.cmd']
 SCP = ['scp','-q','-o','BatchMode=yes','-o','ConnectTimeout=6']
 REMOTE = 'NativeKM-W1'
 PEER = BASE/'.build/peer'
-MAC_FILES = [PEER, BASE/'Resident.swift', BASE/'ReconnectTests.swift', BASE/'Login.swift', BASE/'FileLink.swift',
+MAC_FILES = [PEER, BASE/"MacApp/icon.swift", BASE/'Resident.swift', BASE/'Direct.swift', BASE/'FolderBrowser.swift', BASE/'FinderService.swift', BASE/'MacApp/Info.plist', BASE/'ReconnectTests.swift', BASE/'Login.swift', BASE/'FileLink.swift',
              *(BASE/'../../Bridge/Continuous'/f for f in ['FinderCopy.swift','SelectedFile.swift','FileFrameGuard.swift']), BASE/'ClipWire.swift', BASE/'ClipBoard.swift', BASE/'ClipLink.swift',
              *(BASE/'../../Bridge'/f for f in ['ImageClipboard/Bitmap.swift','ImageClipboard/ImageWire.swift',
                                             'Continuous/MacTextPort.swift','Continuous/MacScreenshot.swift']), BASE/'main.swift', BASE/'Simulation.swift', BASE/'Lifecycle.swift', BASE/'SwitchState.swift', BASE/'CapsGesture.swift', BASE/'SwitchInput.swift', BASE/'SwitchBridge.h', BASE/'../../USB.h', BASE/'build-mac.sh',
@@ -64,21 +65,48 @@ def sources():
     return [digest(BASE/f) for f in FILES]+[digest(f) for f in MAC_FILES]
 
 
+def windows_icon():
+    """Pack the Mac artwork as PNG-backed Win32 icon resources."""
+    with tempfile.TemporaryDirectory(dir=BASE/'.build') as folder:
+        root = Path(folder)
+        iconset = root/'NativeKM.iconset'
+        iconset.mkdir()
+        run(['swiftc', '-module-cache-path', BASE/'.build/swift-cache',
+             BASE/'MacApp/icon.swift', '-o', root/'draw'])
+        run([root/'draw'], cwd=root)
+        images = [(n, (iconset/f'icon_{name}.png').read_bytes()) for n,name in
+                  [(16,'16x16'), (32,'32x32'), (64,'32x32@2x'), (128,'128x128'), (256,'256x256')]]
+        directory = bytearray(struct.pack('<HHH', 0, 1, len(images)))
+        offset = 6 + 16*len(images)
+        for side, png in images:
+            if png[1:4] != b'PNG' or struct.unpack('>II', png[16:24]) != (side, side):
+                raise SystemExit('Unexpected icon dimensions')
+            directory += struct.pack('<BBBBHHII', side%256, side%256, 0, 0, 1, 32, len(png), offset)
+            offset += len(png)
+        icon = root/'NativeKM.ico'
+        icon.write_bytes(directory + b''.join(data for _,data in images))
+        icon.replace(BASE/'.build/NativeKM.ico')
+
+
 def build():
     guard()
     run([BASE/'build-mac.sh'])
+    windows_icon()
     name = REMOTE+'/run-'+secrets.token_hex(6)
     if powershell(f'New-Item -ItemType Directory -Path "$HOME/{name}" | Out-Null; "created"') != 'created':
         raise SystemExit('No private work directory')
     guard()
     run(SCP+[BASE/f for f in FILES]+[HOST+':'+name+'/'])
-    checks = ''.join(f"if ((Get-FileHash {f}).Hash -ne '{digest(BASE/f)}') {{exit 8}}\n" for f in FILES)
-    out = powershell(remote_dir(name)+checks+r'''
+    # A compact manifest keeps all hashes in the same checked invocation
+    # within darkroom-ps's encoded command length limit.
+    manifest = ';'.join(f"'{Path(f).name}'='{digest(BASE/f)}'" for f in FILES)
+    out = powershell(remote_dir(name)+"$files=@{"+manifest+"}\n"+r'''
+foreach($k in $files.Keys){if((Get-FileHash -LiteralPath $k).Hash -ne $files[$k]){exit 8}}
 & .\build.cmd
 if ($LASTEXITCODE) {exit $LASTEXITCODE}
 (Get-FileHash .\NativeKM.exe).Hash''')
     print(out,flush=True)
-    if not all(x in out for x in ('PASS wire and fail-stop transport','PASS descriptors','PASS W4 windows bounds','PASS W5 windows metadata')):
+    if not all(x in out for x in ('PASS wire and fail-stop transport','PASS descriptors','PASS W4 windows bounds','PASS W5 windows metadata','PASS W6 embedded icon','PASS shell virtual file metadata','PASS resident shell owner','PASS separate Explorer policy','PASS hidden dialog progress','PASS early dialog baseline','PASS tray registration actions','PASS console-free menu launch','PASS file menu verbs','PASS COM cross-process caller identity')):
         raise SystemExit('Windows build/test failed')
     exe = out.splitlines()[-1]
     if len(exe)!=64 or any(c not in '0123456789ABCDEF' for c in exe):
@@ -110,7 +138,7 @@ def vectors(name,exe,seed):
             raise SystemExit('Vector directory refused')
         guard()
         run(SCP+[path/'mac.bin',HOST+':'+sub+'/'])
-        result=powershell(checked(name,exe)+f'cd vec-{seed}\n& ..\\NativeKM.exe --vectors {seed}\nexit $LASTEXITCODE')
+        result=powershell(checked(name,exe)+f'cd vec-{seed}\n& ..\\NativeKM.exe --vectors {seed} | Out-Host\nexit $LASTEXITCODE')
         if result!='PASS windows synthetic frames=3':
             raise SystemExit('Vector test failed')
         print(result)
@@ -183,7 +211,7 @@ def usb(name,exe,seed,mode='peer'):
               stdout=sp.DEVNULL).returncode!=1:
         raise SystemExit('Mac USB owner active or unknown')
     remote_mode='session' if mode=='drop-mac' else mode
-    cmd="$ErrorActionPreference='Stop'\n"+checked(name,exe)+f'& .\\NativeKM.exe --{remote_mode} {seed}\nexit $LASTEXITCODE\n'
+    cmd="$ErrorActionPreference='Stop'\n"+checked(name,exe)+f'& .\\NativeKM.exe --{remote_mode} {seed} | Out-Host\nexit $LASTEXITCODE\n'
     # Wait for the selected Windows build to actually own and validate its endpoints.
     # No bytes from either USB pipe are carried on the control connection.
     with sp.Popen([PS],env=ENV,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0) as proc:
@@ -206,7 +234,7 @@ def usb(name,exe,seed,mode='peer'):
             if mode=='drop-mac':
                 local_rc=drop_mac_after_login(seed)
             else:
-                local_mode='--'+mode if mode.startswith('file-') else {'resident-test':'--resident-test','clip-test':'--clip-test','switch':'--switch','switch-test':'--switch-test','switch-guard':'--switch-guard','peer':'--usb','session':'--session','soak':'--soak','drop':'--session'}[mode]
+                local_mode='--'+mode if mode.startswith('file-') or mode=='direct-test' else {'resident-test':'--resident-test','clip-test':'--clip-test','switch':'--switch','switch-test':'--switch-test','switch-guard':'--switch-guard','peer':'--usb','session':'--session','soak':'--soak','drop':'--session'}[mode]
                 local_rc=sp.run([PEER,local_mode,seed],timeout=480 if mode.startswith('file-') or mode=='resident-test' else 660 if mode=='soak' else 220 if mode=='switch' else 45).returncode
             proc.stdin=None
             tail,_=proc.communicate(timeout=18)
@@ -216,6 +244,10 @@ def usb(name,exe,seed,mode='peer'):
                 expected='synchronized' if mode=='file-resync' else 'interrupted cleanup' if mode.endswith('drop') else 'name size sha256 logout'
                 if local_rc or proc.returncode or 'PASS W5 windows '+expected not in result.splitlines():
                     raise SystemExit('W5 transfer or cleanup failed')
+                return
+            if mode=='direct-test':
+                if local_rc or proc.returncode or 'PASS W7 windows direct' not in result.splitlines():
+                    raise SystemExit('Direct paste failed')
                 return
             if mode=='resident-test':
                 if local_rc or proc.returncode or 'PASS W6 windows cycles=4 files=2' not in result.splitlines():
@@ -369,8 +401,8 @@ def file_sessions(name,exe,mode):
 
 
 def main():
-    if len(sys.argv)!=2 or sys.argv[1] not in ('resident-test','file-resync','file-stress','file-test','file-large','file-recover','build','vectors','inspect','open-check','usb','regress','session','soak','reconnect','reconnect-mac','caps','console','board-test','prepare-clipboard','clipboard','clip-test','switch-test','switch-guard','switch'):
-        raise SystemExit('pair.py resident-test|file-resync|file-stress|file-test|file-large|file-recover|build|vectors|inspect|open-check|usb|regress|session|soak|reconnect|reconnect-mac|caps|console|board-test|prepare-clipboard|clipboard|clip-test|switch-test|switch-guard|switch')
+    if len(sys.argv)!=2 or sys.argv[1] not in ('direct-test','resident-test','file-resync','file-stress','file-test','file-large','file-recover','build','vectors','inspect','open-check','usb','regress','session','soak','reconnect','reconnect-mac','caps','console','board-test','prepare-clipboard','clipboard','clip-test','switch-test','switch-guard','switch'):
+        raise SystemExit('pair.py direct-test|resident-test|file-resync|file-stress|file-test|file-large|file-recover|build|vectors|inspect|open-check|usb|regress|session|soak|reconnect|reconnect-mac|caps|console|board-test|prepare-clipboard|clipboard|clip-test|switch-test|switch-guard|switch')
     os.umask(0o077)
     guard()
     mode=sys.argv[1]
@@ -388,7 +420,7 @@ def main():
             prepare_desktop(name,exe,seed)
         elif mode=='clipboard':
             desktop(name,exe)
-        elif mode in ('resident-test','clip-test','switch-test','switch-guard','switch'):
+        elif mode in ('direct-test','resident-test','clip-test','switch-test','switch-guard','switch'):
             usb(name,exe,seed,mode)
         elif mode in ('session','soak','reconnect','reconnect-mac'):
             lifecycle(name,exe,mode)
@@ -399,7 +431,7 @@ def main():
                 usb(name,exe,f'{secrets.randbelow(0xffffffff)+1:08x}')
             print(f'PASS USB rounds={rounds} framesEachWay={3*rounds} heartbeatsEachWay={2*rounds}')
         else:
-            print(powershell(checked(name,exe)+f'& .\\NativeKM.exe --{mode}\nexit $LASTEXITCODE'))
+            print(powershell(checked(name,exe)+f'& .\\NativeKM.exe --{mode} | Out-Host\nexit $LASTEXITCODE'))
 
 
 if __name__=='__main__':
