@@ -9,7 +9,7 @@ struct ImageOffer {
         switch source {
         case .mac:
             files = [.macOriginal: try raster.encoded(as: "public.tiff"),
-                     .macBitmap: try Bitmap.encode(raster, topDown: true)]
+                     .macBitmap: try Bitmap.encode(raster, topDown: false)]
         case .windows:
             files = [.windowsBitmap: try Bitmap.encode(raster, topDown: false, dib: true, bits: 32)]
         }

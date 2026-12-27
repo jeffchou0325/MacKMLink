@@ -44,7 +44,7 @@ func run() throws {
     let png = try desktop.encoded(as:"public.png")
     let source = try Raster.imageIO(png)
     check(source == desktop,"PNG reference")
-    let bmp = try Bitmap.encode(source,topDown:true)
+    let bmp = try Bitmap.encode(source,topDown:false)
     let tiff = try source.encoded(as:"public.tiff")
     let mac = try exchange(.mac,[.macBitmap:bmp,.macOriginal:tiff])
     check(try Raster.imageIO(mac[.macOriginal]!) == desktop,"Mac TIFF")
@@ -311,6 +311,28 @@ func windowsOfferTests() throws {
             try offer.written(bytes:Fragment.frameSize,at:3)
             let first = try Fragment.parse(offer.next(at:3)!.bytes)
             check(first.payload.prefix(5).elementsEqual([163,5,6,7,8]),"file order")
+            if mode == "winExact" {
+                try offer.written(bytes:Fragment.frameSize,at:4)
+                let second = try Fragment.parse(offer.next(at:4)!.bytes)
+                try offer.written(bytes:Fragment.frameSize,at:5)
+                let done = try Fragment.parse(offer.next(at:5)!.bytes)
+                try offer.written(bytes:Fragment.frameSize,at:6)
+                check(ack.payload == [161,16,0,1,2,3,4] + [UInt8](repeating:0,count:27),"unchanged download ACK")
+                check(first.index == 0 && first.count == 2 && second.index == 1 && second.count == 2 &&
+                      first.message == second.message && second.serial == first.serial+1,"BMP fragments")
+                check(done.payload == [167,1,2,3,4] && offer.completed && offer.submitted == 5,"unchanged completion")
+                let bmp = Array(first.payload.dropFirst(17)) + second.payload
+                check(bmp.count == 398918 && bmp[22..<30].elementsEqual([1,1,0,0,1,0,24,0]),"positive 257 height, planes=1, 24bpp")
+                let fixture = try screenshot(517,257)
+                let previous = try Bitmap.encode(fixture,topDown:true)
+                check(bmp[..<22] == previous[..<22] && bmp[26..<54] == previous[26..<54],"only height changes in BMP header")
+                check((0..<257).allSatisfy { y in
+                    let out = 54+y*1552, old = 54+(256-y)*1552
+                    return bmp[out..<(out+1552)] == previous[old..<(old+1552)]
+                },"reversed rows including padding")
+                check(try Bitmap.decode(bmp) == fixture,"bottom-up transfer pixel match")
+                check(try Raster.imageIO(bmp) == fixture,"bottom-up transfer ImageIO")
+            }
         } catch OfferFailure.invalidRequest {
             check(!valid,"Windows rejected " + mode + " " + log.joined(separator:" "))
             check(offer.closed && offer.submitted == 1,"Windows refusal")

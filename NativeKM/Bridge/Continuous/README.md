@@ -1,6 +1,6 @@
 # 30 秒心跳測試
 
-在本目錄執行 `./build.sh` 編譯並跑 20 個純心跳、13 個資料接收、12 個 Pipe 狀態、10 個活動計時、14 個初始化、28 個單向登入、20 個雙向登入、33 個 XML、2 個命令標籤、12 個對端先發、10 個登入後觀察、9 個正向及 13 個反向固定文字情境。`./Heartbeat30` 與 `./Heartbeat30 --offline` 只跑模擬。`./Heartbeat30 --simulate-30s` 使用真實經過時間及合成對端，每 500 ms 模擬一次來訊。這些模式均不列舉 USB 裝置。
+在本目錄執行 `./build.sh` 編譯並跑 20 個純心跳、13 個資料接收、12 個 Pipe 狀態、10 個活動計時、14 個初始化、28 個單向登入、20 個雙向登入、33 個 XML、2 個命令標籤、12 個對端先發、10 個登入後觀察、31 個常駐登出案例及 2 個寫入中停止案例、9 個正向及 13 個反向固定文字情境。`./Heartbeat30` 與 `./Heartbeat30 --offline` 只跑模擬。`./Heartbeat30 --simulate-30s` 使用真實經過時間及合成對端，每 500 ms 模擬一次來訊。這些模式均不列舉 USB 裝置。
 
 以下五種心跳實機模式須單獨傳入 `--live-heartbeat-30s`（純心跳）、`--live-heartbeat-data-30s`（心跳加資料接收）、`--live-heartbeat-status-30s`（另查 Pipe 3 狀態）、`--live-heartbeat-activity-30s`（另計通訊活動及單筆寫入時間）或 `--live-heartbeat-init-30s`（加入初始化及就緒檢查）。先取得本次同意，確認檔案傳輸停止、Windows 端保持運作，正常退出 Mac 原廠程式後再執行。工具本身不負責退出或恢復原廠程式，測試結束或出錯後都要恢復。沿用原廠裝置識別與介面 5 的四個端點順序檢查，只向 pipe 3 寫入心跳、從 pipe 4 收取心跳，不送登入、剪貼簿、檔案或鍵鼠資料。
 
@@ -249,6 +249,8 @@ postLogin 從握手成功時開始，僅計其後觀察到的完成次數及空�
 
 只有獲得本次實機和真實剪貼簿讀寫同意後才可使用 `--live-sync-text-180s`。正常退出原廠 Mac 程式後由 Windows 先發，沿用 75 秒握手上限。雙向握手完成後才顯示控制窗，畫面顯示剩餘同步時間 03:00，按下「開始同步」才扣時，暫停時停表。從握手完成起另設 10 分鐘連線上限，包含準備及暫停時間。起始暫停，使用者按「開始同步」才開始雙向讀寫。「暫停同步」停止新的讀寫，「恢復同步」以當時的變更計數為起點。「結束連線」或關窗可提前退出，工具不會自動重開原廠程式，操作者須恢復。這是限時診斷，舊版模擬 App 仍是離線工具。
 
+以下為 12 月 17 日的舊版預覽。新版另有兩行傳送方向與計數。
+
 ![開始前](previews/paused.png)
 ![同步中](previews/enabled.png)
 ![暫停後](previews/resume.png)
@@ -285,3 +287,1193 @@ postLogin 從握手成功時開始，僅計其後觀察到的完成次數及空�
 在本目錄先執行 `./build.sh`。離線計時使用 `zsh -f image-trial.zsh --simulate-image`，只顯示模擬提示和恢復時間點。實機需逐次獲得使用者確認，使用 `zsh -f image-trial.zsh --live-fixed-image-once`。直接呼叫 Heartbeat30 不會管理原廠程式或發送 macOS 通知。
 
 啟動腳本會先確認裝置和原廠程序，正常退出原廠 KMLink，執行一次固定圖測試。最後一框寫完即在終端顯示提示，並非同步請求 macOS 通知，系統可能因通知設定或專注模式而不顯示。120 秒從最後寫入回呼起算，請立即使用 Windows 本機鍵鼠測試。正常結束或提前失敗後，腳本以 EXIT 處理恢復並檢查 GoBridgeDemonU3 是否接手 USB，不會強制終止程序。若遭強制結束或系統重啟，EXIT 可能無法執行。實機紀錄存於專案 logs，檔名以 fixed-image- 開頭。
+
+### 雙端圖片測試時間對照
+
+2026-12-17，配合 [Windows 離線診斷任務 #3](https://github.com/jeffchou0325/MacKMLink/issues/3)。固定圖模式的寫入完成、資料接收與觀察結束摘要增加兩個欄位。只記錄時間和既有命令分類，不記錄圖片、剪貼簿文字或檔案路徑。
+
+- `trialMs` 為本端開始通訊監測後的單調時鐘毫秒數。原有 `phase=post elapsedMs` 則從最後一框寫完起算。
+- `utcMs` 為 Unix epoch 毫秒。實機在開始通訊監測時取一次 UTC，再加上單調時鐘差值，不以系統日期控制測試逾時。模擬固定以 2026-01-01T00:00:00.000Z 為起點。
+- `event=notice` 為圖片通知寫入完成，`event=finalWrite` 為最後一框成功回呼。以後者對照 Windows 的格式變化。Mac 收到刪除暫存檔要求或完成寫入都不能證明 Windows 已貼上圖片。
+
+合成案例中，最後一框在起點後 2000 ms 寫完，Windows 在 2037 ms 觀察到 CF_DIB，3500 ms 不再可用，兩者距離寫完分別為 +37 ms 和 +1500 ms。真實機器的時鐘偏差與回呼延遲未知時，兩端 UTC 相減只能作為參考，不代表實際傳輸延遲或因果。雙端只交換必要的摘要，不上傳原始紀錄。
+
+## Windows → Mac 單次截圖接收（2026-12-18）
+
+`./build.sh` 執行離線回歸，`zsh -f image-trial.zsh --simulate-reverse-image` 用模擬 Windows 生成 BMP、實作下載回覆並在記憶體比對 TIFF 像素，不讀寫系統剪貼簿。公司 Windows 已通過雙欄位驗證並回覆 ACK，完整下載及寫入仍待驗證。
+
+取得本輪明確同意且符合公司資料傳輸規定後，才使用 `zsh -f image-trial.zsh --live-reverse-image-once`。Mac 原廠程式會暫停。由於公司 Windows 未使用家用電腦的協作環境，使用 Windows 本機鍵鼠準備空白小畫家和自行畫的彩色色塊，看到提示後用 Win+Shift+S 只截取色塊，建議約 400×300。不要包含公司資料、識別資訊或其他視窗。只複製一次。成功後在 Mac「預覽程式」以 Command+N 檢查，無需儲存。
+
+- 同步與傳送模式互斥。雙向登入完成後等待新心跳才提示。自提示起 120 秒內接收一次合格的圖片通知，要求寫入上限 10 秒，下載上限 30 秒，登入後總上限 160 秒，保留原心跳警告及中止保護。結束時腳本嘗試恢復原廠程式。
+- 僅接受單框且上限 8192 bytes 的 UTF-8 XML，檢查 HookAppService、Cmd_Transfer_Clipboard、管道、CB_Format_DIB 和 CP_Content_Bitmap_ImageFile。同時要求 CP_Content_ImageFile，兩個代號都須符合下方的使用者 Temp 配對規則。遇到不支援的格式或代號時略過或拒絕，禁止任意路徑、網路分享、刪檔或回傳 Mac 文件。
+- 單次 0x10 要求採用本機產生的 session 與 file ID，UTF-16BE 來源及空目的欄。Windows 預期依序回覆小端序 0xA1、單一 0xA3 區塊（可多框，最多 8 MiB）、同一 session 的 0xA7。0xA3 可單獨傳送或置於下述 0x3A 封裝。只接受現有 Bitmap.decode 支援的未壓縮 24 或 32 位元 BMP 或 DIB。其他格式不交給 Mac 剪貼簿。
+- 僅記錄分類、長度、尺寸與狀態，不寫入路徑、圖片或剪貼簿原文到診斷檔。Mac 僅比對變更計數，若本機另有複製則停止。完整驗證並釋放介面後才寫一次本機 TIFF，附上 NSPboardTypeSKM 標記以降低原廠回送風險。系統寫入前需清空舊內容，若系統寫入失敗，舊內容也可能遺失。此工具不保留歷史，無法控制各端系統或原廠程式本身的暫存與歷程。
+
+### 2026-12-18 Windows 圖片代號拒收診斷
+
+首次實測的本機摘要 `logs/reverse-image-20261218-140820-qnRWeI` 顯示 1060 bytes 的 DIB 通知，兩個圖片欄位均存在。BMP 代號 78 個 UTF-16 單元，沒有結尾零，含 Temp，舊版副檔名分類為 other。舊分類把沒有副檔名、未識別副檔名及其他不符情況歸在一起，無從反推實際名稱。當次在下載前停止，未發布圖片。
+
+早期版本沿用單一代號檢查。現行版本僅在雙欄位未通過判定時，ImageReferenceShape 會分別描述兩個圖片欄位。只輸出本機預定義分類、數量及是否相同。副欄位即使符合格式也不會取代被拒絕的 BMP 代號。診斷不使用本機檔案系統查詢來源，不記錄路徑、檔名、未知副檔名字串、識別碼值或雜湊。
+
+- root、slash、ascii、unsafe 是路徑外觀及部分異常特徵。unsafe=false 不代表允許下載。
+- dirs 計算磁碟代號之後、檔名之前的目錄段數。tempRoot 標示使用者、系統、其他或未找到 Temp。belowTemp 是最後一個 Temp 之後的子目錄數，未找到時為 -1。parent 只辨識少數已知目錄或輸出形狀。
+- ext 區分沒有副檔名、尾端空副檔名、已知類別及未知字元類別。stem、prefix、idShape 分別描述主檔名、已知前綴、可能的識別碼外觀。UUID、十六進位或數字外觀不證明來源可信，也不能證明是隨機值。
+- same、sameDir 按 UTF-16 逐單元比較完整代號及其目錄，僅供診斷，不改寫下載來源。
+
+合成 observedShape 使用兩個虛構的 UUID 檔名重現長度及拒收階段。這是符合長度的其中一種可能性。下一次需另行確認才能實測。
+
+### 2026-12-18 三字元前綴比對
+
+第二次實測的本機摘要 `logs/reverse-image-20261218-141305-S5aoG4` 顯示兩個欄位同目錄、不同檔名，位於使用者 Temp 下且無子目錄，檔名均為 39 個 ASCII 字元、無副檔名，末 36 字元符合 UUID。這些特徵無法區分兩個檔名是前綴不同、UUID 不同或兩者都不同。
+
+新版只對已拒絕的通知執行前綴診斷。PrefixProbe 要求三個 ASCII 字元緊接標準 UUID，不接受額外副檔名或控制字元。category 只代表預設候選分類，未知值一律為 other。shape 使用 U、L、D、底線、連字號及 X 表示大寫、小寫、數字、底線、連字號及其他字元。match 區分 exact、caseOnly、different，sameUUID 比較 UUID 數值。只有兩個欄位都符合結構才輸出配對結果。診斷不輸出實際前綴、路徑、檔名、UUID 或其雜湊，也不參與授權。
+
+`prefixedPair` 用虛構資料重現 1060 bytes 通知與兩個 78 單元、無結尾零的代號，要求仍被拒絕、沒有下載或發布。候選名稱不代表公司 Windows 實際格式。這個前綴不合規的測例在雙欄位驗證後仍應拒收。
+
+
+### 2026-12-18 雙欄位交叉驗證
+
+第三次診斷的本機摘要 `logs/reverse-image-20261218-141700-6uaCbf` 顯示兩欄同一使用者 Temp、前綴均為三個大寫英文字母且完全一致、兩個 UUID 不同、無副檔名。當次未下載。新版取代舊的單欄位規則，不再接受舊的固定檔名或 Windows 系統 Temp。
+
+- 必須從同一則 DIB 通知解出兩個獨立的 UTF-16LE 十六進位欄位。允許沒有結尾零或單一結尾零。缺欄、重複欄位、無效編碼均不發出下載要求。
+- 只接受本機磁碟代號下的 `Users\使用者\AppData\Local\Temp` 直屬檔案，保持 ASCII、使用者名稱和長度限制。檔名須為三個 A–Z 接標準 8-4-4-4-12 UUID。兩個代號的磁碟、目錄及前綴逐位元組相同，UUID 則按值比較，只差大小寫視作相同而拒收。這是對通知字串的驗證，不能查證 Windows 實際登入身分或檔案來源。
+- 只將 BMP 欄位用於單一 0x10 請求。原圖欄位只做比對，沒有備用下載路徑。維持 8 MiB 上限、既有像素與格式檢查、逾時、寫入前檢查 Mac 剪貼簿是否變更。路徑只在記憶體處理解碼及請求，診斷不保存路徑、UUID 或十六進位原文。
+- 合成測例使用 1060 bytes XML 與兩個 78 UTF-16 單元且沒有結尾零的虛構代號。執行本目錄的 `./build.sh` 及 `zsh -f image-trial.zsh --simulate-reverse-image`。公司 Windows 的實際下載回覆與貼上結果仍待另行確認。
+
+### 2026-12-18 使用者目錄字元
+
+14:29 的實測在下載前回報 `userCharacter`，未記錄具體字元。使用者目錄仍限 1–63 個 ASCII 字元，首字元限英數、底線或連字號，後續除原有英數、底線、連字號、句點與空格外，另接受 `@`、`~`、`(`、`)`、`+`、`'`。末尾仍不可為句點或空格。此變更只適用於使用者目錄這一段，保留雙欄位逐位元組比對與 UUID 檢查。含 `~` 的名稱依原文傳送，不展開別名。實際 Windows 目錄是否符合仍須另行實測。
+
+### 2026-12-18 鍵鼠共享恢復紀錄
+
+14:36 與 14:44 兩次反向截圖實測在接收就緒前因 `receiveGap` 停止。使用者回報重啟 Mac 原廠 KMLink、重新執行 Windows SmartData.exe 後，鍵鼠仍無法切換。約 15:05 Mac 軟體重置工具確認 SmartKMLink 重新辨識且原廠程式接手，但使用者實測 F1 仍無效。隨後使用者確認只拔插 Mac 端 USB，Windows 端未拔插，跨機鍵鼠即恢復正常。這是單次現場觀察，無法判定供電、韌體或任一端驅動為根因。重連驗收需實測鍵鼠切換。
+
+### 2026-12-18 15:19 反向截圖實測
+
+本機摘要 `logs/reverse-image-20261218-151946-klFRp1`。Windows 通知 1060 bytes，雙欄位驗證通過，單次 BMP 要求收到 0xA1（result=0、errorLE=0）。在首個圖片分段被接受前停止於 `badOrder`，未寫入 Mac 剪貼簿。現有摘要無法區分 ACK、資料首框或續框的拒收條件。腳本確認原廠程式接手 USB，鍵鼠功能未另行驗證。
+
+### 2026-12-18 反向圖片順序診斷
+
+遇到 `badOrder` 時，先讀取 `Reverse image badOrder reason=`。ACK 檢查區分分框、過短、命令不符與重複。資料首框檢查區分 ACK 尚未到達、首框重複與過短。續框檢查區分沒有已接受的首框、訊息代號不符、超出預期分段、索引或總框數不符。仍立即停止，不重排、不重試。
+
+`received` 是已接受框數與預期總數，`incomingIndex` 從 0 起算。若 `missingStart` 搭配 `followsIgnored=true`，代表該續框的訊息代號與總框數和最近一個未識別的首框吻合，不能據此假設內容為圖片。比對只在記憶體進行，診斷不輸出訊息代號、原始封包或圖片內容。15:19 的舊日誌無法回推此分類。
+
+### 2026-12-18 15:25 反向首框診斷
+
+本機摘要 `logs/reverse-image-20261218-152517-GULOl1`。ACK 成功後發生 `missingStart`，收到索引 1、共 6 框、262104 bytes 的續框，`followsIgnored=true`。當時未記錄首框命令，尚不能判定資料類型。
+
+新版只在順序拒收且訊息代號和總框數吻合時輸出 `Reverse image ignoredStart`。摘要包含首框命令碼、總框數與首框長度。依既有 17 bytes 結構分別試讀小端序與大端序，比對 ID 類別、單區塊條件、長度上限及框數。另在偏移 0–64 檢查 BMP/DIB 標頭特徵。這些特徵只用於定位，不能證明圖片有效，不改變下載或發布條件。禁止記錄實際 ID、路徑、原始封包與像素。
+
+合成六框測例使用虛構命令 0xFE，驗證第二框仍拒收且不發布。不相關的續框不輸出首框摘要。Windows 真實命令須另行取得同意後實測。
+
+### 2026-12-18 15:58 反向圖片 0x3A 封裝
+
+本機摘要 `logs/reverse-image-20261218-155809-bYyAn5` 顯示 ACK 成功，首框命令 0x3A、共 5 框、BMP 特徵在偏移 33。以偏移 0 當作 0xA3 比對失敗，當次未保留原始內容，無法回推實際內層 ID、命令數或完成通知位置。
+
+以 `otool -ov`、`otool -tvV` 離線檢視原廠 GoBridgeDemonU3（SHA-256 `6f0c10fa76112718c31747b47696b2f3b61fc1444e2e47f62248acb0e5e925f7`）。下表為相對於 0x100000000 的位置。這些是原廠 Mac 端解析行為，Windows 實際欄位尚待確認。
+
+| 位置 | 讀到的行為 |
+|---|---|
+| 0x15613、0x1526a | 0x3A 交給 handleMultipleFilePackage:，逐一分派內層命令。 |
+| 0x45aa、0x4601、0x26c29–0x26ea2 | 扣掉 1 byte 命令後，前 4 bytes 是命令數。內層從剩餘資料偏移 15（整體偏移 16）開始，依 estimatedPackageLength 前進。偏移 5–15 未作判斷。 |
+| 0xd8b8、0x265f3–0x2681e | DownloadFileData 的命令為 0xA3。命令後依序為 file ID、總區塊數、區塊索引、資料長度，各 4 bytes，因此封裝內圖片從 16+17=33 開始。 |
+| 0xede6、0xedfb–0xeecf | DownloadMultiFileFinished 的命令為 0xA7，後接 4 bytes session ID。 |
+
+NativeKM 的接收範圍限於 ACK 後的單張圖，沿用 Windows 小端序。支援一個 0xA3 加獨立 0xA7、同一封裝內依序各一個 0xA3 和 0xA7，以及下方的無路徑 0x37 模式。各模式都必須符合本次 file ID、session、單區塊、8 MiB 上限及精確框長，不接受一般多檔或巢狀封裝。偏移 5–15 不拿來推算大小或作為識別資料。驗收須再次實測，不能單以 BMP 特徵或合成測例認定 Windows 格式已確定。
+
+### 2026-12-18 16:17 反向圖片末框診斷
+
+本機摘要 `logs/reverse-image-20261218-161748-uvHZcD` 顯示 0x3A 內有兩個命令，首個 0xA3 的 file ID 與單區塊檢查通過。第 6/7 框累計接收 1,572,591 bytes，隨後因 badChunk 停止。當時尚未記錄末框長度或完成命令，未發布圖片。
+
+新增 `Reverse image tail` 拒收摘要。frameLength 表示本框扣除資料標頭後長度不符，finishCommand 表示完成命令格式不符，finishSession 表示工作階段不符。tailBytes 包含前框已收到的第二個命令片段。只有雙命令封裝且 BMP 檔頭大小與 0xA3 宣告一致，才在宣告邊界輸出候選命令碼。代號僅報比對結果，額外資料僅報是否全零，不放行填充資料。
+
+七框合成測例各自模擬多出三個零與等長錯誤命令，均在前六框達到相同接收量後拒收。這些是可能情境，該次實測的實際尾端內容無法回推。
+
+### 2026-12-18 16:24 反向圖片 0x37 檔案屬性
+
+本機摘要 `logs/reverse-image-20261218-162422-NXmjDL`。前 3 框接收 786,279 bytes，第 4 框剩餘圖片 191,379 bytes，實收 191,412 bytes。BMP 大小吻合，第二個命令從宣告邊界起為 0x37，共 33 bytes。舊版預期 5 bytes 的 0xA7 而拒收。舊日誌未記錄路徑長度，未觀察到後續完成通知。
+
+以與 15:58 分析相同 SHA-256 的 GoBridgeDemonU3 核對 Objective-C 類別與指令。ChangeFileAttribute 在 0xb181 設定命令碼 0x37，0x27030 分派至 handleChangeFileAttribute:。initFromData:（0xb3a7–0xb663）扣掉命令碼後依序讀取 4 bytes 屬性、三個各 8 bytes 的時間、4 bytes 路徑長度。相對於命令開頭，路徑長度佔偏移 29–32。encodeData（0xafd5–0xb145）亦有寫入零長度的分支。
+
+NativeKM 只在 0x3A 宣告兩個命令、第一個 0xA3 完整且第二個命令恰為 33 bytes 0x37 時檢查路徑長度。只允許四個長度位元組全為零，否則以 attributePath 拒收。忽略屬性和時間，不操作檔案，不輸出這些值。仍須收到獨立、同一 session 的 0xA7 才能完成。Windows 實機是否符合這兩個條件待確認。
+
+離線模擬以虛構的 164×1987 圖片重現上述四框與長度，尺寸只為配合總數，不代表實際截圖尺寸。另測跨框、截斷、多餘資料、非零路徑長度、錯誤命令、缺少 0xA7 和錯誤 session。
+
+### 2026-12-18 16:29 獨立 0xA7 完成通知診斷
+
+本機摘要 `logs/reverse-image-20261218-162948-YZY4wr`。0x37 的路徑長度為零，四框累計接收 848,986 bytes，隨後在獨立完成通知檢查停止於 badSession。未解碼或發布。該版本將框數、長度、工作階段不符歸為同一錯誤，無法從舊日誌判斷是哪一項。
+
+16:29 的版本要求單框、5 bytes、小端序 session 相符。拒收時 `Reverse image finish` 依順序回報 frameCount、length 或 session。first 是命令後四個位元組的比對分類，長度至少 9 bytes 時另比對最後四個位元組（last）。LE、BE 分別按小端序和大端序分類為 session、file、zero 或 other。extraZero 表示第 5 個位元組之後是否全零。不輸出代號、額外內容或原始封包，不因大端序、檔案代號或末尾比對吻合而放行。
+
+### 2026-12-18 16:33 獨立 0xA7 的 7 bytes 相容格式
+
+本機摘要 `logs/reverse-image-20261218-163321-Tc30KV`。五框累計 1,229,658 bytes，完成通知為單框 7 bytes，命令後的 4 bytes 以小端序比對符合本次 session，末兩個位元組均為零。舊版因長度拒收。
+
+獨立 0xA7 僅接受原有 5 bytes 或末尾另附 00 00 的 7 bytes。維持單框、相同小端序 session、ACK 及完整圖片檢查。7 bytes 任一尾碼非零回報 padding。接受時只記錄長度。0x3A 封裝內的 0xA7 維持原有 5 bytes 規則，Mac 正向傳送格式不變。
+
+離線模擬包含原有 5 bytes，以及 0x3A 內的 0xA3 與無路徑 0x37 後收到獨立 7 bytes 完成通知。合成圖片尺寸與實機不同。另測 6、8 bytes、尾碼非零、錯誤 session、反向位元組序及誤用 file ID。
+
+### 2026-12-18 16:40 BMP 解碼診斷
+
+本機摘要 `logs/reverse-image-20261218-164051-MVk7CB` 顯示 9/9 框接收 2,285,690 bytes、7 bytes 獨立 0xA7 通過、BM 簽章存在，隨後因 unsupportedBitmap 停止。未記錄其餘標頭。按現有解碼器的 54 bytes 起點及 4 bytes 列對齊，剩餘長度除以 4 為 571,409。枚舉 1–8192 的高度與每列最多 8192 個四位元組，沒有相符組合。無法由總長度推定實際格式或最先失敗的條件。
+
+新版由 Bitmap.decode 直接回報 `Reverse image bitmap reason=`。依序檢查最短長度、檔案大小、像素偏移、尺寸、DIB 長度、平面數、色深、壓縮方式、色盤、實際像素長度與宣告的影像長度。原有拒收條件及錯誤型別保持不變。已知 DIB 欄位可用時記錄數值摘要，height 保留正負號。rowsFit 依宣告的像素偏移計算，未必符合解碼器要求的固定偏移。位元遮罩只記錄 RGB 與 alpha 的比對分類，不保存像素、原始標頭或色彩描述檔。
+
+合成測例使用 844×677、32 bpp、124 bytes DIB、像素偏移 138，重現相同總長度與九框傳輸，驗證最先回報 pixelOffset 並拒絕發布。這只是其中一種可能格式。Windows 真實欄位和第一個拒收原因仍待另行授權實測。
+
+### 2026-12-18 16:54 BMP 像素結尾診斷
+
+本機摘要 `logs/reverse-image-20261218-165420-4VSXsU`。十框重組後通過 7 bytes 的 0xA7，檔案大小與實收均為 2,588,826 bytes。BM、像素偏移 54、40 bytes DIB、889×728、32 bpp、未壓縮。依每列 3,556 bytes 和 728 列計算，像素長度為 2,588,768 bytes，與宣告一致。像素區間為 [54, 2,588,822)，末端多 4 bytes，觸發 pixelLength，未發布。舊日誌無法判定這四個位元組的值或用途。
+
+16:54 實測後的診斷版在 pixelLength 摘要附上 pixelEnd（像素區間結束位置，不含此位元組）和 delta（實收減 pixelEnd）。只有先前檔案及格式檢查已通過、32 bpp BMP 宣告的影像長度與計算一致且 delta=4，才回報 tail4Zero 是否全零。不輸出尾端原文或像素。當時不論分類均維持拒收。全零只能證明該範圍的值，無法單獨證明填充用途。
+
+當時的離線 bitmapTailZero 與 bitmapTailNonzero 使用上列尺寸與總長度的合成 BMP，分別加入四個零和非零測試字串，經 0x3A、無路徑 0x37 和獨立 7 bytes 的 0xA7 後核對診斷及零發布。
+
+### 2026-12-18 17:01 反向截圖 BMP 尾端相容處理
+
+本機摘要 `logs/reverse-image-20261218-170124-3Rl5n4`。456×156 的未壓縮 32 bpp BMP 共 284,602 bytes，像素結束位置為 54 + 1,824 × 156 = 284,598，尾端 4 bytes 並非全零。與 16:54 的 889×728 實測一樣多出 4 bytes。兩次均未發布，尾端用途未知。
+
+僅 ReverseImageLink 啟用相容處理。保留原有傳輸、Session ID、格式、尺寸及像素上限驗證。只在 BM 簽章、檔案大小符合實收、偏移 54、40 bytes DIB、正高度、單平面、32 bpp、無壓縮、無色盤、宣告影像大小恰等於列長乘高度且檔案恰多 4 bytes 時接受。由既有逐列迴圈只讀宣告像素區間，忽略尾端，不傳入 TIFF。此時 rowsFit=false 表示像素列未用盡檔案，ignoredTailBytes=4 表示已套用相容處理。其餘呼叫預設維持嚴格長度比對。
+
+合成測例使用 889×728 全零尾端及 456×156 非零尾端，均以不對稱圖案核對重組與 TIFF 像素。合成尾端不代表真實內容。實際色彩、方向及邊緣對齊需另行授權後實測。
+
+### 2026-12-18 17:06 反向圖片寫入 Mac 剪貼簿
+
+本機摘要 `logs/reverse-image-20261218-170626-MGGhTp`。6/6 框、1,377,438 bytes，已接受 7 bytes 的 0xA7，略過 BMP 尾端 4 bytes，解碼 1129×305 後停於 publishFailed。舊程式的兩個寫入階段共用同一錯誤。
+
+在此 Mac 以獨立命名剪貼簿重現：原有 NSPasteboardItem 接受 TIFF，但直接以 NSPboardTypeSKM 設定資料會回傳 false，AppKit 提示該名稱不是有效 UTI。空資料與單一位元組都失敗。僅將舊名稱轉為未指定父型別的 UTI 時，雖可列出舊名稱，卻無法以該名稱讀回空資料。改用 com.apple.nspboard-type 標籤類別、符合 public.data 的 UTType 後，可透過舊名稱讀回。保留單一項目、一次寫入、currentHostOnly 及 changeCount 檢查。
+
+在本目錄完成建置後，另執行 `./Heartbeat30 --test-reverse-image-pasteboard`。需要能連到 Mac 的剪貼簿服務，只建立並釋放獨立命名剪貼簿，無 USB 或一般剪貼簿存取。驗證舊版號不覆寫、1129×305 合成 TIFF 與標記讀回、模擬 Windows 非零尾端圖片傳輸並逐像素核對。一般剪貼簿的預覽結果與原廠程式是否辨識標記，仍須另行授權實測。
+
+### 2026-12-21 Mac 單次框選截圖 → Windows
+
+獨立於固定圖和反向接收，不持續監聽。單次實測結果見下方 10:42 紀錄。先在本目錄執行 `./build.sh`，再用 `zsh -f image-trial.zsh --simulate-mac-screenshot`。離線測試只建立記憶體中的合成 PNG、TIFF 和 NSPasteboardItem，不讀寫系統剪貼簿，不開啟 USB。模擬 Windows 依本次通知請求 BMP 或 BMP 加 TIFF，重組後逐像素比對。
+
+實機必須逐次取得使用者同意，使用 `zsh -f image-trial.zsh --live-mac-screenshot-once`。確認公司允許、兩端已喚醒且具備本機鍵鼠，先停止跨機傳檔、另存兩端需要的剪貼簿內容，開好 Windows 空白小畫家。共享會暫停。
+
+1. 等 Mac 顯示 MAC_SCREENSHOT_READY，再依 [Apple 截圖鍵盤快速鍵](https://support.apple.com/guide/mac-help/mh26782/mac)，於 120 秒內按 Control+Shift+Command+4，只框選約 400×300 的合成色塊。不要截取公司資料、識別資訊或其他視窗。按 Esc 放棄框選時，接收器仍會等到逾時，期間請勿複製其他內容。
+2. 本機預覽應與選取區域相符。60 秒內按「傳送至 Windows」才會建立本次傳輸，預設按鈕為取消。取消不會清除 Mac 剪貼簿。系統或原廠程式仍可能自行同步剪貼簿。
+3. 等 IMAGE_PASTE_READY 再於 120 秒內用 Windows 本機鍵鼠按 Ctrl+V，確認方向、色彩、邊緣。送完只代表 USB 寫入完成。結束後腳本會嘗試恢復原廠程式，另需確認實際鍵鼠切換。
+
+MacScreenshot 以 changeCount 排除舊內容，讀取第一筆變更中的單一 PNG 或 TIFF，拒收檔案 URL、敏感標記、多張影像與超限內容。剪貼簿型別無法證明來源，預覽確認不可省略。讀取或確認期間版本改變即停止。確認後只用已核對的像素重新編碼，無檔案輸入，不傳來源中繼資料。輸入與各輸出上限均為 8 MiB，每邊最多 8192 像素。暫存 RGBA 的大小由下方 24-bit BMP 列長檢查限制。先產生 TIFF 和正高度 24-bit BMP，再開啟 USB，沿用原有單次虛擬下載驗證、心跳與逾時限制。日誌前綴為 mac-screenshot，不寫入圖片或剪貼簿原文。
+
+### 2026-12-21 10:19 Mac 截圖大小診斷
+
+本機摘要 `logs/mac-screenshot-20261221-101917-oT66MC` 只記到準備框選後的 tooLarge。當時空資料、輸入超過 8 MiB、RGBA 超過 8 MiB 同用此錯誤。尚未取得該次圖片尺寸，也未驗證 Retina 是否為原因。
+
+10:19 後的診斷版 Image capture 摘要記錄格式、inputBytes、像素寬高及可計算時的 rgbaBytes（寬 × 高 × 4）。empty 表示空資料，inputLimit 表示原始資料超限，rgbaLimit 表示展開後超限，dimensions 表示尺寸或像素數超限。超限輸入不解碼，只讀取 PNG 固定標頭或傳統 TIFF 第一個目錄的前 64 個項目，無法判讀時顯示 dimensions=unknown。預覽確認後才產生傳輸檔，outputLimit 可用 tiffBytes 和 bmpBytes 判讀。各上限保持 8,388,608 bytes。不記錄螢幕識別資訊、原始標頭、圖片或剪貼簿文字。
+
+displayScales 只列舉連接中螢幕的倍率，不識別截圖來源。實測時記下框選區域約略大小，和日誌像素尺寸比對。離線以同一區域寬高各加倍模擬 2×，400×300 變為 800×600 時 RGBA 為 1,920,000 bytes，1024×600 變為 2048×1200 時為 9,830,400 bytes，後者在當時的版本會觸發 rgbaLimit。即使 RGBA 恰為 8 MiB，TIFF 仍可能因標頭或編碼開銷超限。
+
+### 2026-12-21 10:27 Mac 高解析度截圖
+
+本機摘要 `logs/mac-screenshot-20261221-102727-9MU8jy` 記錄 PNG 為 318,801 bytes，2090×1292 展開後需要 10,801,120 bytes，舊版於預覽前回報 rgbaLimit。當時螢幕倍率清單為 2×，未辨識來源螢幕，無法由此推斷所有截圖的倍率。
+
+新版保留輸入與每個傳輸物件各 8 MiB 的限制，不對中間 RGBA 套用單檔限制。解碼前驗證原有尺寸限制，再檢查 54 bytes 加上 24-bit BMP 的四位元組對齊列長乘高度，超限回報 bmpLimit。可接受的暫存 RGBA 像素陣列小於 8 MiB 的 4/3，這不是整體程序的記憶體上限。rgbaExceedsWireLimit 僅供診斷。
+
+保留原像素尺寸。若標準 TIFF 超限，僅在每個像素完全不透明時改用 24-bit RGB TIFF，逐像素保留 RGB；否則回報 alphaRequired 並停止。重新編碼後仍檢查兩個檔案的實際大小，超限回報 outputLimit，不縮放、不分割成多個檔案區塊。傳送前仍須核對本機預覽。
+
+### 2026-12-21 10:42 Mac → Windows 高解析度截圖實測
+
+本機摘要 `logs/mac-screenshot-20261221-104203-l9D4El`。2090×1292 PNG 為 269,286 bytes，暫存 RGBA 為 10,801,120 bytes。改用不透明 RGB TIFF（8,104,710 bytes），Windows 實際要求正高度 24-bit BMP（8,103,478 bytes）。第 34 框完成寫入，使用者確認 Windows 小畫家貼上成功。120 秒觀察結束，腳本 exit 0 並確認原廠程式重新接手 USB。鍵鼠切換未另行驗證。
+
+同日 10:05 反向摘要 `logs/reverse-image-20261221-100532-BVNCTn` 顯示 405×412、REVERSE_IMAGE_WRITTEN、exit 0。使用者確認當次是 Windows 截圖且在 Mac 成功貼上。這兩次各自驗證單次傳送，未涵蓋連續自動同步與長時間穩定性。
+
+### 2026-12-21 雙向純文字與圖片自動同步
+
+此模式獨立於純文字與兩個單次圖片入口。在同一次登入中交替傳送純文字、Mac 單項 PNG/TIFF 與 Windows DIB 截圖。控制窗預設暫停，按「開始同步」才讀取新的剪貼簿變更。啟用時間累計 180 秒，登入後連線上限 600 秒。工具不安裝常駐服務，不接管鍵鼠切換。
+
+**啟用後不逐張預覽或確認。** 只在兩端均可安全複製測試內容時使用。工具無法判別未標記的公司資料、密碼或驗證碼。Mac 端排除有已知機密、暫時性、檔案或回送標記的圖片，也排除夾帶文字、PDF、RTF、RTFD 或 HTML 的圖片。純文字沿用原有型別限制。Windows 端原廠程式的取樣與暫存行為無法由 Mac 控制。
+
+**離線驗證**　在本目錄執行 `./build.sh`，或建置後用 `zsh -f image-trial.zsh --simulate-clipboard-sync` 單獨執行混合測試。只使用合成資料、記憶體中的 NSPasteboardItem、模擬剪貼簿、USB 和時鐘。19 個模擬情境包含同一連線中 Mac 送兩次文字與兩次圖片、接收一次文字與兩次圖片，以及暫停恢復、回送抑制、資料變動、路徑拒收、逾時、錯誤 session 與中止。另測混合內容和隱私標記。模擬結果不能證明真實控制窗、USB 心跳負載及 Windows 貼上正常。
+
+**單次實測**　取得本輪明確同意後，確認兩端本機鍵鼠可用，停止跨機傳檔，另存兩端重要剪貼簿內容，準備空白文字編輯器、小畫家、預覽程式和允許分享的色塊。從本目錄執行 `zsh -f image-trial.zsh --live-clipboard-sync-180s`。腳本暫停原廠共享，在結束後嘗試恢復原廠並檢查 USB 接手。不得直接啟動實機二進位或自動重試。
+
+1. 等待「NativeKM · 雙向文字與圖片同步」控制窗，按「開始同步」。先前複製的內容不會主動送出。
+2. Mac 複製一段測試文字，Windows 貼上。再由 Windows 複製另一段測試文字，Mac 貼上。
+3. Mac 按 Control+Shift+Command+4 只框選測試色塊，待圖片送出計數增加，在 Windows 空白小畫家按 Ctrl+V。
+4. Windows 按 Win+Shift+S 只框選測試色塊，待圖片接收計數增加，在 Mac 預覽程式按 Command+N。兩端只需口頭確認，無需回傳檔案。
+5. 在閒置時暫停，複製測試文字再恢復，確認不補送。按「結束連線」或關窗，確認原廠鍵鼠恢復。
+
+**傳輸與衝突處理**
+
+- 文字與圖片共用 Pipe 1 流水號及訊息序號，續框只增加流水號。Pipe 2 依啟用代次分派。Mac → Windows 代表送出資料的 USB 寫入回呼完成，Windows → Mac 代表已寫入 Mac 剪貼簿。兩者都不能取代人工貼上驗證。
+- 圖片沿用單次模式的資料量、虛擬代號、格式、長度與工作階段檢查。整個圖片傳輸另有 60 秒上限。接收端完整驗證後在連線期間發布，寫入前再核對控制狀態、原廠程序與剪貼簿版本。若作業系統在清空後拒絕寫入，舊內容可能遺失。
+- 一次只傳一張圖，傳輸中不排隊。Mac 在通知送出前換圖會放棄舊圖，通知發出後只完成原本那份，閒置後重新查看最新內容。Windows 同時複製的更新可能被略過，較新的遠端剪貼簿通知會阻止舊圖覆寫。Mac 本機若有未處理變更，優先保留本機。傳輸中請先等收發計數更新再複製下一項。
+- 以版本及當輪金鑰產生的短期內容摘要抑制重複，暫停或結束時清除。閒置暫停可恢復，圖片交易中暫停則中止本次連線，避免把未完成的交易帶到下一代。已送出的資料無法撤回。日誌前綴 clipboard-sync，記錄狀態和統計，不寫入剪貼簿內容或圖片。
+
+### 2026-12-21 11:00 Windows → Mac 文字接收診斷
+
+本機摘要 `logs/clipboard-sync-20261221-110009-p66F3P`。使用者確認 Mac 文字可在 Windows 貼上，但 Windows 複製後 Mac 未更新，尚未測 Windows 截圖。登入後資料讀取從 5 增至 7，文字送出 1 筆、寫入 0 筆、重複與衝突均為 0。當時沒有收包分類，無法判定新增的兩框是否為文字。
+
+新版從原有驗證程式直接取得固定分類，不輸出文字、十六進位、原始 XML、未知欄位名稱、解析器訊息或文字摘要值。維持原有框架、XML、UTF-16LE 結尾、大小、代次、去重與版本限制。啟用時讀取的非 XML 命令只依首框命令分類，續框不解讀為命令。暫停時不還原已清除的內容。
+
+- `Sync IN route=text` 是送入純文字解析流程的候選框，不代表一定含文字。command、xml、lengthOrder、format、field 都是分類。unknown 表示未能辨識或尚未檢查。當時 alternateText 只辨識欄位形狀，後續 PowerPoint 純文字子集見 13:07 紀錄。
+- `result=skipped` 包含框架、XML、欄位、編碼、終止碼、空文字或重新編碼失敗。reason 顯示第一個拒收條件。localChange 代表本機版本或寫入狀態衝突，replaceFailed 代表取代操作未成功（含版本再次變更），written 代表 Mac 端寫入成功。
+- `route=nonXML` 是混合模式閒置時收到的其他命令，另有 image、imageBusy、paused、stale、shortFrame、unclassified 等分類。摘要 skipped 與 otherFrames 分別統計純文字解析略過和混合模式閒置時的非 XML 框，不能直接當作遺失文字筆數。
+
+離線對照 textSkipped 與 textControl 都先送一筆純文字，再各收兩框。前者是缺終止碼與另一種欄位名稱，後者是兩個控制回覆。兩組均不寫入 Mac，但新版分類不同。實機須另行授權，以混合模式只測純文字，不必截圖。
+
+### 2026-12-21 12:25 Windows 文字欄位與編碼辨識
+
+本機摘要 `logs/clipboard-sync-20261221-122547-qiK5cx`。兩筆 Cmd_Transfer_Clipboard 皆為 UTF-8 XML、長度小端序，遇到 CP_Content_Text 時以 unexpectedField 拒收。舊分類 format=other 只能排除當時明確辨識的 CB_Format_UnicodeText 與 CB_Format_DIB。XML 編碼無法代表欄位內十六進位所對應的文字編碼。
+
+以 otool -tvV 和 __DATA,__cfstring 對照 __TEXT,__cstring，靜態檢視與 TextClipboard/README.md 相同 SHA-256 的 KMClipboard.dylib。未載入動態函式庫，未讀取剪貼簿。
+
+| 原廠位置 | 觀察 |
+|---|---|
+| 0x7066、0x7198、0x74ab、0x75f2 | CB_Format_Text 和 CB_Format_UnicodeText 各自的接收器都讀 CP_Content。 |
+| 0x10f19、0x11360–0x113e3 | CB_Format_RTF 接收器讀 CP_Content_Text，轉換換行後呼叫 ConvertHexStringToString:。 |
+| 0x11712、0x119c4–0x11a44 | HTML Format 接收器也讀同一欄位並做相同轉換。 |
+| 0x11dcb、0x1222b–0x122ae | CB_Format_PPT_ActiveClipboard 也有同一欄位與轉換。 |
+| 0xffa1–0xffd2、0x102d3–0x10376 | 十六進位轉位元組，再按小端 UTF-16 建立字串，檢查最後一個字元是否為 NUL，若是則移除。 |
+
+上述是原廠 Mac 接收能力，不能判定上次 Windows 選用哪一支。NativeKM 不下載這些格式的附檔、不開啟路徑、不解析富文字，也不把附帶文字直接當成純文字。
+
+新版維持原有拒收條件。只有主解析器遇到已知伴隨欄位而拒收後，才用獨立解析器比對固定測試資料。限已知元素、無重複、無屬性、無外部實體、正確服務、命令與管道。format 只輸出固定分類，companions 表示同時存在的內容、圖片或點陣圖欄位種類。alternate 僅比對固定公開測例的十六進位編碼，區分 utf16le、utf16be、utf8、empty、unmatched 或 notChecked。terminator 只在完全吻合時區分單一終止碼與無終止碼。不輸出內容、原文長度、雜湊、欄位原名或路徑。比對成功仍不發布。
+
+另行取得本輪實測同意後沿用 180 秒混合模式。只在 Windows 記事本手動輸入 `Windows 測試 123`（兩個半形空格，不含換行），啟動同步後只複製這一行。請勿從 Mac 複製提示文字。先確認實際類別與編碼再決定可接受的純文字子集。
+
+### 2026-12-21 12:35 標準文字與 PowerPoint 對照
+
+本機摘要 `logs/clipboard-sync-20261221-123516-cog4X4`。標準 UnicodeText／CP_Content 寫入 Mac 1 筆。使用者確認已在 Windows PowerPoint 複製文字，兩筆通知皆為 CB_Format_PPT_ActiveClipboard／CP_Content_Text，均因 unexpectedField 拒收。兩筆的 alternate=notChecked，不能推定為編碼錯誤或固定字串不符。腳本 exit 0，原廠重新接手 USB。
+
+後續診斷拆出 probe 分類。只有 matchedEnvelope 表示第二輪結構比對完整。若出現未知內外欄位、重複欄位、屬性、管道不符或其他結構問題，僅記錄固定原因。解析失敗但仍有唯一一對固定文字標籤時，可對其中的值比對公開測例，不還原任意文字。此比對不證明整份通知安全，亦不會變更主解析器的拒收結果。實測前須另外取得同意。只在空白 PowerPoint 文字方塊內選取固定測例文字，不選取物件、不含換行。
+
+### 2026-12-21 13:07 PowerPoint 文字格式與接收界線
+
+本機摘要 `logs/clipboard-sync-20261221-130739-GrDCSg`。使用者回報已完成 PowerPoint 複製。收到一筆 UTF-8 XML、小端長度、CB_Format_PPT_ActiveClipboard 通知，唯一 CP_Content_Text 的值吻合固定測例的 UTF-16LE 十六進位，無尾端 NUL。probe=unknownInner 表示另有未識別的內層結構，無法由該摘要還原欄位名稱或用途。skipped=1、applied=0。提前結束後原廠接手 USB。
+
+後續只為完整通過服務、命令、管道與結構檢查的純文字子集加入接收支援。原 UnicodeText 仍要求 CP_Content 與結尾 0000。PPT 分支只接受 CP_Content_Text 且無結尾 NUL，先補上內部解碼器要求的終止碼，再使用原有的十六進位、UTF-16LE、內嵌 NUL、長度、去重與版本檢查。當時的版本拒收附檔、雙文字欄位、重複、額外或未知欄位，不執行檔案操作。診斷層只對額外欄位作固定分類，不記錄對端名稱或內容，不參與放行決策。
+
+合成純文字通知不包含上次的未知欄位。該版在下一輪實測仍拒收，見下方 13:13 紀錄。
+
+### 2026-12-21 13:13 PowerPoint 附帶欄位與純文字接收
+
+本機摘要 `logs/clipboard-sync-20261221-131346-9oFrWr` 顯示 format=ppt、alternate=utf16le、terminator=none、probe=otherContentField，舊版拒收 1 筆，未寫入。已知有額外的 CP_Content_ 前綴欄位，實際名稱與值未留存。
+
+新版只接受完整、單框且符合原服務、命令、管道及兩層 OTIMSG 結構的 PowerPoint 通知。必須有唯一的 CB_Format_PPT_ActiveClipboard 格式與唯一的 CP_Content_Text，以十六進位 UTF-16LE 傳送且不帶結尾 NUL。只將通過驗證的這段文字交給原有去重與剪貼簿版本檢查。一般 UnicodeText 通知仍使用原規則。
+
+只忽略同一內層的 CP_Content_* 純值欄位，不收集其值、不解析路徑、不下載附件、不執行附帶命令。保守限制為最多 16 個不同欄位，名稱最多 128 bytes，後綴限 ASCII 英數與底線，拒絕文字欄位的大小寫變體。當時雙文字來源也會拒收，後續例外見 14:01 紀錄。重複欄位、巢狀標籤、屬性、外部實體、其他未知結構及錯誤編碼仍會拒收。companions=ignoredContent 只表示略過附帶欄位，不記錄名稱、值或剪貼簿內容。
+
+離線 pptText 模擬連續兩筆相同的 PowerPoint 通知，包含圖片參照與模擬命令字串，驗證只寫入一次純文字，零圖片下載、零回送，且沒有登入後的 Pipe 1 寫入。真實 PowerPoint 貼上仍待另行授權後確認。沿用混合同步入口，控制窗就緒後按「開始同步」，只在 Windows 空白投影片內選取測試文字複製，再到 Mac 空白文字編輯器貼上。
+
+### 2026-12-21 13:36 主解析器的第一個拒收原因與控制窗方向
+
+本機摘要 `logs/clipboard-sync-20261221-133623-nUD79Q`。兩筆 PowerPoint 通知均被略過，Mac → Windows 文字 1 筆，Windows → Mac 文字 0 筆。舊版會將含有 CP_Content_Text 的多種拒收原因改寫成 unexpectedField，而第二輪診斷的 otherContentField 只表示它看到了未列入診斷集合的欄位。舊日誌不足以判定主解析器實際失敗的條件，也不能判斷送出的那一筆內容。
+
+新版 `Sync IN route=text` 優先看 reason。主解析器只保存第一個失敗分類，XML 中止引起的後續錯誤與獨立 probe 都不能取代它。XML 結構通過後才檢查 PowerPoint 欄位組合、服務、命令、管道和文字編碼。診斷不放行額外格式，不輸出文字、十六進位、未知名稱、原始 XML 或系統錯誤原文。
+
+| reason | 判讀 |
+|---|---|
+| contentNameCharacters、contentNameLength、emptyContentName | 附帶欄位的名稱字元、長度或空後綴不合規 |
+| nestedContent、nestedText、attributes | 附帶欄位或文字含巢狀元素，或元素帶有屬性 |
+| duplicateContent、contentLimit、duplicateField | 附帶欄位重複、超過數量限制，或必要欄位重複 |
+| dualContent（舊版）、ambiguousTextName | 舊版同時含兩種文字來源，或名稱為文字欄位的大小寫變體 |
+| unexpectedCharacters、xmlParse | 容器中出現非空白文字，或 XML 結構錯誤 |
+| emptyField、unexpectedTerminator、hexLength | PowerPoint 文字欄位為空、帶結尾 NUL 或十六進位長度不符 |
+
+純文字與混合模式均顯示兩個方向。測 Windows PowerPoint 複製時，看 Windows → Mac 這一行的文字數。Mac → Windows 數字增加不代表 Mac 已接收。實測前仍需逐次取得同意。
+
+### 2026-12-21 14:01 PowerPoint 雙欄位文字
+
+本機摘要 `logs/clipboard-sync-20261221-140158-PTAnZx` 顯示 PowerPoint 通知含 CP_Content 和 CP_Content_Text，舊版以 dualContent 拒收，skipped=1、applied=0。當時未保留內容，無法判定兩欄的值是否相同。
+
+新版只在 CB_Format_PPT_ActiveClipboard 分支允許同層至多一個 CP_Content，忽略其值，不將它解碼、當作路徑或用來補救缺失的文字。只取唯一且通過驗證的 CP_Content_Text，維持 UTF-16LE 十六進位、無尾端 NUL、禁止內嵌 NUL、單框長度、XML 及管道檢查。CP_Content 仍須是無屬性、無子節點的單一欄位。其他格式不適用，標準 UnicodeText 仍須使用原本的 CP_Content。診斷只回報分類及計數，不記錄文字或附件內容。
+
+離線合成測例涵蓋兩欄不同、逆序、空欄位、無效文字、缺欄、重複及巢狀命令。pptText 以含圖片參照和額外欄位的通知驗證文字寫入、去重、無下載與無回送。實測前另行確認，啟動後觀察 Windows → Mac 的文字計數，再到 Mac 空白文字編輯器核對貼上。
+
+### 2026-12-21 14:14 Windows PowerPoint → Mac 純文字實測成功
+
+本機摘要 `logs/clipboard-sync-20261221-141429-uqziPb` 顯示 format=ppt、field=alternateText、companions=ignoredContent、result=applied、reason=written。Mac 寫入 1 筆，文字回送、略過、重複、衝突及圖片收發均為 0。使用者確認貼上成功。登入後約 30.5 秒結束，腳本 exit 0 並確認原廠程式接手 USB。本輪未測混合模式的圖片收發或完整 180 秒穩定性。
+
+### 2026-12-21 14:18 混合模式雙向截圖實測
+
+本機摘要 `logs/clipboard-sync-20261221-141826-jq4WPK`。同一次登入先由 Mac 送出圖片，使用者確認 Windows 小畫家貼上成功，再由 Windows 截圖，使用者確認 Mac 預覽程式顯示成功。圖片 sent=1、applied=1、duplicates=0、skipped=0、conflicts=1，文字收發均為 0。送圖期間有一筆 imageBusy，現有程式在送圖時收到 0x39 即計入衝突，無法由此判定遺失了一張圖。另兩筆 command=other 未套用為文字。登入後約 101.8 秒結束，腳本 exit 0，原廠程式重新接手 USB。未驗證完整 180 秒、持續交替收發或結束後的鍵鼠切換。
+
+### 180 秒交替壓測與 imageBusy 判讀
+
+離線 `stress180` 在模擬時鐘啟用後每 5 秒交替一次，共 9 輪。每輪依序為 Mac 文字、Windows 截圖、Windows 文字、Mac 截圖。檢查各次內容、最終四項各 9、無重複或衝突、佇列清空及 `activeMs=180000 countdownComplete=true`。倒數完成仍須另查結束碼與是否有未完成傳輸。
+
+獨立重疊測例保持原有傳輸策略。送圖期間插入控制訊息、有效文字或 DIB 通知，三者都會使舊 conflicts 增加 1。控制訊息沒有待貼上的資料。後兩者未寫入 Mac，也未要求圖片或排隊重播。收圖已發出請求後插入文字或重送同一圖片通知，原下載結果會被抑制，插入的通知也未套用。實機是否重送仍待觀察。
+
+`route=imageBusy` 僅分類同一啟用期間收到的 0x39 首框。`image=sending/receiving` 是 Mac 當下傳圖方向。`kind=text` 代表通過文字解碼，`imageNotice` 只辨認 DIB 通知，未驗證路徑與像素。`control` 是已辨認的狀態查詢、回覆或清理通知，`otherClipboard` 和 `unknown` 不推定為有效複製。診斷不下載檔案、不執行命令、不記錄內容。每次以人工核對的貼上結果和方向計數判讀，單靠 imageBusy 或 conflicts 無法證明漏傳。
+
+**實機限另行授權一次。** 只用可公開的編號文字與不同色塊，先保存兩端剪貼簿。控制窗就緒後才開始，依剩餘秒數操作。前兩輪每次等對端貼上確認再進行，落後就略過並記下項次，避免追趕。最後一輪在 Mac 截圖後立即於 Windows 複製額外測試文字，觀察兩端結果。若無對應的忙碌紀錄，標為未命中重疊，不能推論沒有漏傳。等倒數自然結束，不自動重試。
+
+| 剩餘秒數 | Mac 文字 | Windows 截圖 | Windows 文字 | Mac 截圖 |
+|---|---|---|---|---|
+| 第 1 輪 | 175 | 160 | 145 | 130 |
+| 第 2 輪 | 115 | 100 | 85 | 70 |
+| 第 3 輪 | 55 | 45 | 35 | 25，隨即複製 Windows 額外文字 |
+
+全部 13 次皆送達時，Mac → Windows 文字 3 圖片 3，Windows → Mac 文字 4 圖片 3。最後兩次可能互相覆蓋，須分開記錄收到通知、寫入與實際貼上。
+
+### 2026-12-21 14:39 完整 180 秒混合實測
+
+本機摘要 `logs/clipboard-sync-20261221-143905-GdBYZv`。activeMs=180000、countdownComplete=true、trial status 0，腳本確認原廠程式接手。Mac → Windows 送出文字 3、圖片 2，Windows → Mac 寫入文字 1、圖片 2。兩次 Mac 送圖期間各出現一筆 imageBusy image=sending kind=unknown，送圖後各有兩筆 command=other 被略過。圖片 conflicts=2、文字 skipped=4 均不能直接換算為漏傳次數。使用者確認只有最後一輪的 Windows 複製文字與 Mac 截圖來不及做，其餘操作均成功貼上。未操作項目不計為漏傳，預定重疊未測到。Windows → Mac 計數低於依排程推算的次數，原因未明，不能據此判定漏傳。未另驗鍵鼠切換。
+
+<a id="sample-file"></a>
+### 2026-12-21 Mac → Windows 單次 Sample.txt
+
+在本目錄用 `./build.sh` 建置並執行離線回歸，另用 `zsh -f image-trial.zsh --simulate-sample-file` 模擬[單一合成檔](../FileClipboard/README.md)的登入、貼上與中止。兩者均不啟動 USB 實測。
+
+**實機必須逐次確認。** 公司允許、兩端清醒且有本機鍵鼠、沒有跨機傳檔，先保存重要剪貼簿內容，在 Windows 檔案總管準備本機空白測試資料夾。確認後只執行一次 `zsh -f image-trial.zsh --live-sample-file-once`，不直接啟動二進位。腳本會暫停 Mac 原廠共享，退出後嘗試恢復並檢查原廠接手。Windows 原廠程式保持運作。無須在 Finder 複製，不讀系統剪貼簿或本機來源檔案。
+
+收到 `SAMPLE_PASTE_READY seconds=120` 才通知在 Windows 空白資料夾按一次 Ctrl+V，若詢問覆寫或網路存取請取消。此訊號只代表 Mac 的通知寫入完成。120 秒內若未收到有效要求即停止；若提早收到，則處理一次，完成寫入後觀察約 5 秒。每次寫入期限 10 秒，登入後總上限 180 秒。失敗不自動重試。
+
+`Sample request validated` 表示代號與要求格式符合；`Sample finalWrite bytes=26` 僅代表 Mac 收到完成框的寫入回呼。需由使用者確認 Windows 新增 Sample.txt，內容為一行「NativeKM 中文 🙂 é」（UTF-8 無 BOM，最後一字為 e 加 U+0301，結尾 CRLF，檔案大小 26 bytes）。記事本目視核對不能證明位元組完全相同。日誌使用 logs/sample-file-*，不記錄代號、路徑、原始 XML 或內容。
+
+<a id="selected-file"></a>
+### 2026-12-21 Mac 主動選取單檔 → Windows 貼上
+
+先在本目錄執行 `./build.sh`。針對選檔傳輸可執行 `zsh -f image-trial.zsh --simulate-selected-file`，只讀寫程式自行建立的暫存測例。詳見[檔案格式與限制](../FileClipboard/README.md)。
+
+實機限每次取得明確同意後執行一次 `zsh -f image-trial.zsh --live-selected-file-once`。確認公司允許、兩端已喚醒且有本機鍵鼠、無其他傳檔、重要剪貼簿已保存。Windows 原廠程式保持運作，開好本機空白測試資料夾。腳本暫停 Mac 原廠共享，正常結束或取消時嘗試恢復並確認接手。
+
+- `FILE_PICK_READY seconds=120` 時通知使用者在 Mac 選一個可分享的本機小檔案，例如 Test.txt。請使用非空檔案，檔名先用英數。確認本機顯示的路徑及大小後，60 秒內按「傳送至 Windows」。選取或確認逾時會取消。不要在聊天提供路徑或檔案。
+- `FILE_PASTE_READY seconds=120` 時才通知使用者在 Windows 空白資料夾按一次 Ctrl+V。不要同意覆寫或網路存取。若收到取檔要求會立即處理，完成框寫出後約 5 秒結束。若 120 秒內未收到要求即停止，失敗不自動重試。
+- 比對 Windows 檔名、大小及內容。Mac 的 finalWrite 只證明送出，不能代替目的端確認。紀錄位於 logs/selected-file-*，保留狀態與數字，不保存 AppKit 診斷、檔名、完整路徑或檔案內容。
+
+### 2026-12-21 15:39 選檔視窗與傳輸分開診斷
+
+本機摘要 `logs/selected-file-20261221-153944-yMeRiu`。使用者回報視窗無法選檔。當次出現 FILE_PICK_READY 後記錄 Stopped: cancelled、trial status 1，沒有 FILE_PASTE_READY。腳本確認原廠已接手，未進入 NativeKM 單檔傳輸。舊版無法分辨取消、無選取結果與確認逾時。當時共享在開窗前已暫停，不能由此判定原因。
+
+新版在啟動選檔視窗前使用 NSApplication 的 regular 模式及 finishLaunching，分開標記 pickerCancelled、pickerTimeout、missingSelection、confirmCancelled 與 confirmTimeout。視窗實際互動仍須驗證。單獨測試選檔時先與使用者約定時間，只在本目錄執行 `./Heartbeat30 --check-file-picker`，不透過會退出原廠的實機腳本。收到 PICKER_CHECK_READY 後請使用者選取單一測試檔。PICKER_CHECK_SELECTED 表示面板回傳一個 URL，NativeKM 隨即丟棄，不讀檔案內容，不建立檔案清單，不開 USB，不傳檔。此模式不等於實機傳檔授權。
+
+<a id="finder-file"></a>
+### 2026-12-21 Mac Finder ⌘C → Windows 檔案總管 Ctrl+V
+
+`./build.sh` 建置並執行離線回歸。單測用 `zsh -f image-trial.zsh --simulate-finder-file`。只使用記憶體中的 NSPasteboardItem、程式建立的暫存測例及模擬對端。詳見[檔案限制與檢查](../FileClipboard/README.md#finder-copy)。
+
+實機須逐次取得明確同意，再從本目錄執行一次 `zsh -f image-trial.zsh --live-finder-file-once`。兩端須喚醒、有本機鍵鼠及公司許可，先完成其他傳檔、保存重要剪貼簿內容，Windows 開好本機空白測試資料夾。腳本先暫停 Mac 原廠共享，退出後嘗試恢復並確認接手。此入口不執行選檔視窗或單獨的視窗測試。
+
+- 見 `FINDER_COPY_READY seconds=120` 才通知使用者在 Mac Finder 選一個本機測試檔並按一次 ⌘C。複製後先留在 Finder。舊剪貼簿內容不會送出。此時只等一次變更，請勿先複製其他資料。
+- Mac 確認框只顯示本機來源及大小，核對後 60 秒內按「傳送至 Windows」。取消、逾時或確認時剪貼簿改變均停止。確認後才讀檔案內容，接著建立 USB 連線。
+- 見 `FILE_PASTE_READY seconds=120` 才通知 Windows 按一次 Ctrl+V。若詢問覆寫或網路存取請取消。沿用單檔要求時限，完成框寫出後正常觀察約 5 秒，心跳逾時則立即中止（見下方「正向單檔結果」）。核對目的端檔名、大小及內容，不能只看 finalWrite。失敗不自動重試。紀錄使用 logs/finder-file-*，不保存原始路徑、檔名、內容或 AppKit 診斷。
+
+### 2026-12-21 15:53 首次 Finder 單檔實測
+
+本機摘要 `logs/finder-file-20261221-155339-vHCwfA`。FINDER_COPY_READY 後 120 秒等候剪貼簿變更逾時，Stopped: timeout、trial status 1。未進入檔案確認、USB 傳送或 Windows 貼上階段。腳本確認原廠接手。使用者事後確認未操作，這一輪不計為複製失敗。
+
+
+### 2026-12-21 16:04 重試與 Finder 隔離檢查
+
+使用者授權重試一次。本機摘要 `logs/finder-file-20261221-160437-YnqULg` 顯示等候複製逾時。使用者回報期間無法開啟 Finder，停止後恢復。當時原廠共享已暫停，程式尚在 FinderCopy.capture，未進入 initializedLive。腳本結束時確認原廠重新接手。停止監聽與恢復原廠時間接近，無法據此確定原因。
+
+16:14 起以獨立 Swift 程式重現每 0.1 秒查詢 NSPasteboard.general.changeCount 的迴圈，保留原廠共享，不讀剪貼簿內容或傳檔。macOS 拒絕 Apple Events 控制 Finder，改用 NSWorkspace 開啟空白測試資料夾並以 CGWindowList 的 Finder 視窗編號變化觀察。監聽前、中、後各新增一個可見 Finder 視窗；只核對視窗數，沒有讀取視窗標題或確認各目標路徑。第一輪於 12.218 秒偵測到變更退出。第二輪固定執行 120.069 秒，查詢 1161 次，使用者確認可操作 Finder。兩輪檢查原廠兩個程序的 PID 均保持相同。此條件未重現問題。未單獨測試原廠退出，也未判定鍵鼠切換或 Finder 本身是否受影響。
+
+### 2026-12-21 16:21 原廠共享單獨暫停 60 秒
+
+16:21:41 確認原廠兩個程序退出，使用者在暫停期間確認 Finder 可操作。未啟動 NativeKM、監聽剪貼簿或傳送檔案。16:22:41 複查仍暫停並開始恢復，16:22:44 確認兩程序運作且 SmartKMLink 的 IOUserClientCreator 顯示 GoBridgeDemonU3，exit 0。未另驗鍵鼠切換。兩次單獨測試都未重現 16:04 症狀，尚無法判定根因。
+
+### 2026-12-21 16:23 預先選取後的 Finder 單檔實測
+
+本機摘要 `logs/finder-file-20261221-162353-MHa4eB`。FINDER_COPY_READY 後出現 Stopped: invalidURL、trial status 1，腳本確認原廠重新接手。依 FinderCopy.extract 的檢查順序，已偵測變更、通過首次前景和單項檢查，並取得 public.file-url 字串。在路徑解析階段停止，尚未進入來源檔讀取、傳送確認或 USB 傳輸。未重讀系統剪貼簿，原因未細分。
+
+以同一 extract 做記憶體測試，一般與含編碼空格的本機 URL 可解析，檔案 ID 參照、localhost 主機、尾端斜線與編碼 NUL 均回報 invalidURL。不能推定這次命中哪一項。下一步先分開記錄固定拒收類別，不輸出來源字串，不放寬路徑檢查。實機重試需另行確認。
+
+### 2026-12-21 Finder 單次網址診斷
+
+16:23 的舊紀錄只含 invalidURL，沒有足以事後判斷的網址資料。新版在網址驗證的第一個失敗點回報 `Stopped: invalidURL reason=<固定分類>`。完整傳檔與單獨診斷共用 FinderCopy.extract。保留原順序，拒絕時不改寫或重新解析成其他路徑，也不回退使用舊檔名清單。日誌不輸出網址、主機、檔案 ID、檔名、目錄、查詢值及底層錯誤文字。
+
+| 固定分類 | 檢查位置 |
+|---|---|
+| tooLong、scheme、localhost、authority、prefix | 長度或本機 file URL 前綴；localhost 仍拒絕 |
+| parse、query、fragment | URLComponents 解析與額外欄位 |
+| encodedSlash、encodedNUL、percentEncoding、decodedMismatch | 百分比編碼與解碼位元組一致性 |
+| backslash、prohibitedScalar、fileReference | 反斜線、控制或禁用字元、非標準檔案參照 |
+| unresolvedReference、referenceType、referenceIdentity | 原生解析或查詢失敗、非單連結一般檔案、參照或身分不符 |
+| absolutePath、trailingSlash、emptyComponent、dot、parent | 絕對路徑與各層路徑成分 |
+| construction、notFile、pathMismatch | URL 建立、檔案類型及還原路徑比對 |
+
+經另行授權後才從本目錄執行一次 `zsh -f image-trial.zsh --live-finder-url-check`。保留兩端本機鍵鼠，先暫停其他傳檔並保存剪貼簿。腳本暫停 Mac 原廠共享，結束後嘗試恢復並確認接手。先開好 Finder 並選取測試檔，見 `FINDER_URL_READY seconds=120` 才通知使用者按一次 ⌘C 並留在 Finder。只讀這次新複製的檔案網址與必要的剪貼簿中繼資料；NativeKM 不開檔、不建立 USB 傳輸連線、不提示 Windows 貼上。成功訊號 `FINDER_URL_ACCEPTED` 只表示網址階段通過。若無法重現，不據此推斷上次失敗原因。不得自動重試。完整傳檔需另行確認。
+
+`zsh -f image-trial.zsh --simulate-finder-file` 在原生參照支援前包含 23 個合成拒收與隱私測例，核對固定標籤、多重錯誤首因及不回退。另以本次一次性離線對照比較前後兩版網址規則，1,280 個合成組合的結果相同（10 個接受、1,270 個拒絕）。這不是實際 Finder 來源的判定。
+
+### 2026-12-21 16:30 Finder 網址診斷實測
+
+使用者預先選取同一測試檔。本機摘要 `logs/finder-url-20261221-163057-e4LVzR` 記錄 FINDER_URL_READY、Stopped: invalidURL reason=fileReference、trial status 1。當時的 FinderCopy.extract 在解碼後的路徑以 `/.file/` 開頭時拒收。此輪確認命中這一條，未核對完整檔案 ID 格式，未進入舊檔名清單比對。16:23 舊紀錄無法獨立追溯。NativeKM 未開啟檔案、未傳輸，腳本確認原廠 KMLink 接手。新版處理見下節。
+
+### 2026-12-21 Finder 原生檔案參照
+
+只接受標準單檔參照 `file:///.file/id=<十進位數字>.<十進位數字>`，每段 1–20 位。舊紀錄只證明前綴，沒有保存完整格式。FinderCopy 用 CFURLCreateFilePathURL 解析，不手動組合路徑。解析結果重跑一般網址檢查，禁止再次轉址。若另有 NSFilenamesPboardType，其唯一值仍須與解析後的路徑逐 byte 一致。解析失敗不改用其他欄位。
+
+以新建立的路徑 URL 呼叫 CFURLCreateFileReferenceURL，核對完整原生參照，並比較前後 lstat 的裝置號及 inode。離線重現重用舊 URL 可能取回改名前的參照，因此每次反查都重新建立 URL。網址診斷僅查中繼資料，不讀取檔案內容。完整傳檔模式另在確認前、確認後讀內容前及讀完後核對同一描述符與目前路徑的檔案身分。保留 O_NOFOLLOW_ANY、單連結、本機磁碟、大小、檔名與剪貼簿版本檢查。錯誤只輸出固定分類，原生參照、路徑與 inode 不寫入日誌。
+
+`zsh -f image-trial.zsh --simulate-finder-file` 包含 31 個合成網址拒收與隱私測例，另以 macOS 原生暫存檔參照驗證改名、舊清單衝突、過期參照、符號與硬連結、原位置換檔、確認期間換檔及模擬 Windows 跨框貼上。新版實測見下節。後續完整測試仍須另行取得同意，使用上方 Finder 單檔入口；只檢查網址的授權不能用於傳檔。
+
+### 2026-12-21 16:40 Finder 單檔實測
+
+本機紀錄 `logs/finder-file-20261221-164006-uDplJ7`。使用者預先選好同一測試檔。Finder 複製通過來源檢查並進入本機確認，Windows 發出 125 bytes 的 0x10 取檔要求且通過驗證，Mac 收到 finalWrite 回呼，資料大小 6,259,628 bytes。控制介面關閉 rc=0，trial status 0，腳本確認原廠 KMLink 接手。紀錄沒有區分本次成功使用的 URL 分支。使用者確認 Windows 檔案總管已貼出檔案，檔名、大小及內容均與 Mac 原檔相符。未另做跨機逐位元組比對。
+
+Pipe 4 兩筆與 Pipe 3 一筆心跳警告，最大收發間隔分別 4,195 ms 與 3,834 ms，後續仍有收發。此次未因警告中止，未另驗鍵鼠切換或長時間穩定性。
+
+<a id="reverse-file"></a>
+### 2026-12-21 Windows → Mac 單一 Test.txt 實驗入口（歷史）
+
+以下為原型紀錄，實際操作請用[新版單檔確認流程](#reverse-file-confirm)。
+
+從本目錄執行 `./build.sh` 及 `zsh -f image-trial.zsh --simulate-reverse-file`。初版模擬包含 30 個接收情境，另驗證暫存權限、同名隔離與失敗清理。使用合成對端、記憶體 NSPasteboardItem 及專屬測試暫存目錄，不讀寫系統剪貼簿。Windows 實際清單格式和 Finder 貼上尚未確認。
+
+當時只支援本機 Windows 使用者目錄下 Desktop 或 Downloads 的 Test.txt。請先在 Windows 用記事本建立非空白的 UTF-8 測試檔，確認實際副檔名只有一次 .txt，避免 OneDrive、網路位置及捷徑。Mac 預先開好 Finder 本機空白資料夾，保存重要剪貼簿內容，確認公司允許、兩端清醒且有本機鍵鼠，並先完成其他傳檔。
+
+取得當次同意才執行一次 `zsh -f image-trial.zsh --live-reverse-file-once`。原廠共享會暫停。見 WINDOWS_FILE_READY 才通知在 Windows 檔案總管選取該檔，120 秒內按一次 Ctrl+C。不要複製其他資料。舊版符合條件時 NativeKM 自動要求下載一次，30 秒內等候資料及結束訊息。收到 WINDOWS_FILE_WRITTEN 才通知到 Mac Finder 空白資料夾按 ⌘V，若詢問覆寫請取消。程式退出時嘗試恢復原廠共享。不得自動重試。
+
+Mac 寫入成功表示已建立私人暫存檔並更新本機剪貼簿，仍須由使用者確認 Finder 貼上及內容。為讓程式退出後仍可貼上，暫存副本會留在 /private/tmp 下的獨立隨機目錄，沒有自動清除期限。請只使用可公開的測試內容。Mac 不執行下載檔或附帶命令，不刪除來源。紀錄 logs/reverse-file-* 不寫入路徑、XML 或內容。
+
+### 2026-12-21 16:51 Windows → Mac Test.txt 首次實測
+
+使用者確認已按 Ctrl+C。本機摘要 `logs/reverse-file-20261221-165108-a9ELoI` 記錄 WINDOWS_FILE_READY，登入後 15 至 20 秒之間 dataReads 由 2 增至 5，此後不變。心跳持續，120 秒等候結束時 Stopped: expired、trial status 1。未出現 Reverse file request sent once 或 WINDOWS_FILE_WRITTEN，未下載或發布檔案，腳本確認原廠接手。現版在送要求前略過非 0x39 首框與未含 UTF-8 CB_Format_File 標記的資料，無法由計數判定三框的用途。後續應先做不記錄內容的命令與格式分類，保持原驗證，另行確認才實測。
+
+<a id="file-notice"></a>
+### 2026-12-21 Windows 檔案通知診斷
+
+16:51 的舊紀錄只有讀取次數，無法回推命令或編碼。Mac 原廠二進位檔含 Cmd_Transfer_Clipboard、CB_Format_File 及 Param_Clipboard_Info_FileName 等字串，只能當辨識線索。Windows 實際觀察結果見 2026-12-22 11:05 紀錄。
+
+單獨診斷需另行授權一次。原廠共享會暫停，先確認公司允許、兩端有本機鍵鼠、沒有傳檔、重要剪貼簿內容已保存。在本目錄執行 `zsh -f image-trial.zsh --live-file-notice-only`，見 WINDOWS_NOTICE_READY 再通知使用者在 Windows 檔案總管選取上次的測試檔按一次 Ctrl+C，不再複製其他內容。等待 120 秒結束，Windows 與 Mac 都不用貼上。腳本嘗試恢復原廠共享並核對接手狀態。不得自動重試。
+
+FileNoticeProbe 在登入、心跳就緒後只觀察資料框，與 ReverseFileLink 互斥。不送下載要求，不寫檔案副本或 Mac 剪貼簿，不執行 XML 命令。診斷日誌 logs/file-notice-* 不含原始 XML、路徑、檔名、未知欄位原名或值、內容、識別碼和十六進位資料。正式接收模式也在送出下載要求前記錄相同分類，原驗證規則不變。
+
+| 欄位 | 判讀限制 |
+|---|---|
+| elapsedMs、opcode、frame | 就緒後相對時間與首框命令號。續片不讀命令號，非 0x39 不推定 XML 格式，分片不重組。 |
+| lengthOrder | 0x39 的四位元組長度欄，區分 LE、BE、ambiguous 或 invalid，與本文編碼分開。 |
+| encoding、bom、nul | 區分 UTF-16LE、UTF-16BE、UTF-8、ASCII 相容或無效，另記 BOM 與結尾零。純 ASCII 無法確定唯一編碼。 |
+| service、command、format | 僅回傳已知標籤或 other、absent、multiple。只表示欄位出現，不能證明通知有效。 |
+| inline、indirect、list、rows | 是否有內嵌資訊、間接清單、NodeInfoList 及列數類別。間接清單不下載。 |
+| node | 1,648 位十六進位資料符合 824 bytes 形狀時，只有完整 ASCII 路徑欄與寬字元欄含補零一致才推定 PairLE 或 PairBE。無法匹配時不猜測。 |
+
+只剖析完整單框、長度一致且 XML 本文至多 8,192 bytes 的通知。拒絕 DTD、實體宣告、內嵌零、過深節點及巢狀命令欄位，禁止外部實體。格式分類不授權下載。新版另執行與接收器相同的清單驗證，見下方來源診斷。執行 `./build.sh` 或建置後執行 `zsh -f image-trial.zsh --simulate-reverse-file`。合成五框涵蓋二進位、UTF-16LE、來源拒收、雙欄不符及有效通知，驗證只有登入寫入、沒有下載。
+
+### 2026-12-21 17:05 Windows 檔案通知診斷未就緒
+
+本機摘要 `logs/file-notice-20261221-170549-pm99lF`。F1 狀態連續八次 02 03 後 ready=true，但心跳只有送收各一次，Pipe 4 觸及 10 秒上限，Stopped: receiveGap，Pipe 2 完成 0 次。未出現 WINDOWS_NOTICE_READY，未開始 120 秒觀察，未下載，無法據此判斷通知格式。trial status 1，恢復檢查未通過，腳本 exit 12。
+
+17:06:47 Mac 仍辨識裝置，原廠主程式存在，GoBridgeDemonU3 與 Heartbeat30 均未執行。正常重開原廠程式一次，17:08:17 偵測接手，17:08:28 再確認兩程序執行且 SmartKMLink 的 IOUserClientCreator 為 GoBridgeDemonU3。未重置 USB 或重試診斷。使用者後續確認按 F1 可切換滑鼠與鍵盤。
+
+### 2026-12-22 10:57 Windows 檔案通知單次診斷
+
+本機摘要 `logs/file-notice-20261222-105727-z2OSie`。出現 WINDOWS_NOTICE_READY，120 秒後 diagnostic complete frames=0。Pipe 2 第八次讀取自 4907 ms 等至退出取消，前七次均已完成；登入後的五次資料讀取均在就緒前，不能歸因於提示後的複製。心跳持續，未下載或更新 Mac 剪貼簿。trial status 0，原廠接手。使用者確認這輪沒有按 Ctrl+C，不能據此判斷是否漏傳。
+
+### 2026-12-22 11:05 Windows 單檔通知診斷
+
+使用者確認已按 Ctrl+C。紀錄 `logs/file-notice-20261222-110557-iWCt6M` 顯示就緒後 11.487 秒收到一筆 0x39，整段 120 秒共一框。長度欄為小端序，XML 全為 ASCII 相容位元組，無 BOM、無尾端 NUL，無法判定唯一字元編碼。HookAppService、Cmd_Transfer_Clipboard、CB_Format_File，內嵌一列 NodeInfo，未見間接清單。824 bytes 記錄中的 ASCII 與 UTF-16LE 路徑欄含補零相符。未記錄原始路徑、檔名或內容。
+
+當時的診斷未呼叫正式清單驗證或要求下載，不能據此認定完整 XML、路徑限制、屬性及大小皆符合，也不能追溯 12 月 21 日首次逾時原因。未更新 Mac 剪貼簿。trial status 0，原廠已接手。後續完整接收仍需另行授權。
+
+### 2026-12-22 12:28 Windows → Mac 單檔實測
+
+本機摘要 `logs/reverse-file-20261222-122838-N1xgHv`。就緒後 55.734 秒收到一筆 0x39、Cmd_Transfer_Clipboard、CB_Format_File、hex824PairLE。正式解析通過 XML、單列與雙欄路徑核對，WindowsTextNotice.parse 在來源路徑條件回報 source。此錯誤涵蓋層數、磁碟、Users、使用者目錄長度及字元、來源資料夾與固定檔名，紀錄無法判定哪一項。尚未檢查屬性或大小，未發出下載要求、未更新 Mac 剪貼簿。trial status 1，原廠接手。下一步宜細分首個拒收條件，只輸出固定分類，保留全部限制，實測須另行確認。
+
+<a id="reverse-file-source"></a>
+### Windows → Mac 單檔來源首因診斷（歷史）
+
+12:28 舊紀錄的 source 不能回推哪個條件失敗。新版 FileNoticeDiagnostics.inspect 在兩個模式共用原本的通知篩選和 WindowsTextNotice.parse。診斷模式只回報結果，隨即丟棄解析值並繼續觀察。正式模式通過清單驗證後仍須核對剪貼簿版本及連線狀態，才可送出下載要求。
+
+- `validation=ignored` 表示未進入正式解析。標頭、清單、十六進位、ASCII 或 UTF-16LE 欄位先失敗時，只記該階段（例如 narrow、wide），不檢查或輸出來源細節。
+- `validation=source reason=...` 只使用下列固定分類，依原有規則順序保留第一個拒收原因。大小寫只用來細分已拒絕的值，不會改寫、去空格或嘗試其他路徑。
+- `validation=attributes` 或 `validation=size` 表示來源已通過但後續檢查失敗。`validation=accepted` 只代表此通知通過完整清單驗證，不能證明已下載或可貼上。
+
+| 條件 | 固定分類 |
+|---|---|
+| 反斜線拆分後不是五段 | forwardSeparator、mixedSeparators、tooFewComponents、tooManyComponents |
+| 磁碟與使用者根目錄 | drive、driveCase、usersRoot、usersRootCase |
+| 使用者目錄名稱 | userEmpty、userLength、userCharacter、userLeadingDot、userLeadingSpace、userTrailingDot、userTrailingSpace、userReserved |
+| 來源資料夾 | folder、folderCase |
+| 固定檔名 | leaf、leafCase、doubleExtension |
+
+`./build.sh` 與 `zsh -f image-trial.zsh --simulate-reverse-file` 涵蓋 21 個原因、複合錯誤、雙欄優先、日誌隱私及診斷零下載。本輪另以 6,720 組合成來源比對新舊允許規則，10 組接受、6,710 組拒收，前後結果相同。實機需另行同意，沿用 `zsh -f image-trial.zsh --live-file-notice-only`，見 WINDOWS_NOTICE_READY 才通知 Windows 複製同一個測試檔一次。保持原名稱及位置，不下載、不在 Mac 貼上，不保存原始欄位。
+
+### 2026-12-22 12:37 來源首因診斷
+
+本機摘要 `logs/file-notice-20261222-123709-eHSco6`。WINDOWS_NOTICE_READY 後 120 秒 frames=0。Pipe 2 第八次讀取從 4831 ms 等到退出時取消，心跳持續。使用者確認未按 Ctrl+C。未收到新通知，沒有執行來源驗證，不能據此判定上次 source 的原因。未下載，未更新 Mac 剪貼簿，trial status 0，原廠接手。未自動重試。
+
+### 2026-12-22 13:11 Windows 單檔來源拒收首因
+
+本機摘要 `logs/file-notice-20261222-131140-H20spV`。就緒後 33.687 秒收到唯一一框。0x39、Cmd_Transfer_Clipboard、CB_Format_File，單列 hex824PairLE，validation=source reason=tooFewComponents。依 WindowsTextNotice.sourceRefusal，兩個欄位相符，來源以反斜線拆分少於五段，未含正斜線。尚未驗證磁碟、目錄、檔名、屬性或大小。無法由此判斷實際段數或原廠是否省略路徑。診斷跑滿 120 秒，未下載、未更新 Mac 剪貼簿，trial status 0，原廠接手。未放寬來源規則。
+
+使用者確認檔案位於 Windows「下載」資料夾。此資訊未證明資料夾的實際磁碟位置，也無法據此判斷原廠送出的表示法。保持原位置，暫不變更接收規則。
+
+### 2026-12-22 短來源格式診斷（歷史）
+
+只有在雙欄比對成功，且既有來源檢查已判定 tooFewComponents 時，才附加下列分類。所有短來源仍拒收，不會補齊或猜測目錄。輸出不包含實際磁碟代號、帳號、檔名、路徑或內容。
+
+- form 區分單一欄位 singleComponent、相對路徑 relative、磁碟絕對路徑 driveAbsolute、磁碟相對路徑 driveRelative、根目錄起始 rooted 及雙反斜線起始 networkOrDevice。這些是字串外形，不能證實檔案所在位置。
+- components 為以反斜線拆開的段數（含空段）。allowedParent 和 expectedLeaf 只表示倒數第二段和末段是否符合既有資料夾與測試檔名條件，不代表路徑通過驗證。
+
+離線以 11 筆合成短來源檢查拒收與隱私。下一次診斷仍需逐次同意，只用 `zsh -f image-trial.zsh --live-file-notice-only`，收到 WINDOWS_NOTICE_READY 才通知複製。不得用本次診斷授權下載或修改剪貼簿。
+
+### 2026-12-22 13:19 短來源實機診斷
+
+本機摘要 `logs/file-notice-20261222-131918-g75D7r`。120 秒內一框，就緒後 17.407 秒收到 hex824PairLE，validation=source reason=tooFewComponents，form=driveAbsolute、components=4、allowedParent=true、expectedLeaf=false。首個拒收條件是磁碟絕對路徑拆分後只有四段，原規則要求五段。上一層資料夾名稱符合允許清單，但末段與固定測試檔名未完全相符。無法據此推斷實際磁碟、缺少哪一段或檔名差異。未下載或改寫 Mac 剪貼簿，trial status 0，原廠已接手。未放寬驗證條件或重試。
+
+<a id="reverse-file-confirm"></a>
+### 2026-12-22 Windows → Mac 單檔下載前確認
+
+此版取代固定五段及固定 Test.txt 的來源規則。上次觀察到的四段來源可以進入逐段驗證。當時僅限 1 byte 至 8 MiB 的 UTF-8 文字，現行規則見[雙向二進位單檔](#binary-file)。檔名和目錄名各限 1–200 個 ASCII 英數、空格及 `._-()`，只有檔名另接受半形 `+`。不可用點或空格開頭結尾，完整路徑最多 259 個 ASCII 字元。只接受磁碟代號開頭的反斜線絕對路徑。此格式不能證明 Windows 磁碟不是映射磁碟或目錄沒有重新導向。只測自己確認位於本機的非機密檔案。
+
+在本目錄用 `./build.sh` 及 `zsh -f image-trial.zsh --simulate-reverse-file` 做離線驗證。實機須另行取得當次授權，先確認公司允許、兩端有本機鍵鼠、沒有其他傳檔、已保存剪貼簿內容，並預先開好 Finder 本機空白資料夾。執行一次 `zsh -f image-trial.zsh --live-reverse-file-once`。原廠共享會暫停，腳本退出時嘗試恢復並確認接手，不自動重試。
+
+| 訊號 | 操作 |
+|---|---|
+| WINDOWS_FILE_READY | 在 Windows 檔案總管選取測試檔，120 秒內按一次 Ctrl+C。 |
+| WINDOWS_FILE_CONFIRM | Mac 顯示 Windows 提供的來源和大小，60 秒內核對後按「確認下載」。若不符請取消。等待時維持 USB 心跳，取消、逾時、關窗、剪貼簿變更或新資料框都會停止。 |
+| WINDOWS_FILE_WRITTEN | Mac 已更新本機剪貼簿。在 Finder 空白資料夾按 ⌘V，若詢問覆寫請取消。核對目的端檔名、大小與內容。 |
+
+只有明確按下確認才可送出一次下載要求，下載要求送出後，30 秒沒有新的有效傳輸進度即停止。確認框僅在 Mac 本機顯示來源，不寫入診斷紀錄。Mac 自行建立私人暫存目錄，僅以通過檢查的末段檔名排他建立檔案。成功後保留暫存副本，沒有自動清除期限。路徑與大小來自對端，無法保證來源內容在複製後未變更。只觀察通知的模式不開確認框、不下載也不改寫剪貼簿。
+
+### 2026-12-22 13:28 新版 Windows → Mac 單檔實測未就緒
+
+本機摘要 `logs/reverse-file-20261222-132843-tEzGeJ`。初始化檢查 ready=true 後心跳收、送各一次，Pipe 4 間隔達 10,022 ms，Stopped: receiveGap。Pipe 2 讀取完成 0 次，未進入 WINDOWS_FILE_READY，未驗證新版來源規則及確認框，未下載或更新 Mac 剪貼簿。trial status 1，退出時原廠接手檢查失敗，腳本 exit 12。13:29:40 原廠主程式在、背景程序缺失。正常重開 Mac 原廠程式一次，13:31:05 與 13:31:20 確認 GoBridgeDemonU3 接手。未重置 USB 或重跑測試。與 12 月 21 日 17:05 症狀相似，根因未確認。
+
+### 2026-12-22 13:34 原廠已開啟裝置但切換要求被捨棄
+
+使用者確認 F1 無法切換。13:35 唯讀檢查顯示 SmartKMLink 仍列在 USB，GoBridgeDemonU3 仍持有介面，兩個原廠程序都在，未見 Heartbeat30。KMLink-check 及 macOS 統一日誌顯示 13:30:01–13:30:33 有四組裝置移除與重新偵測事件，無法單憑事件推定實體拔插。13:31:11 原廠啟用切換並送出心跳。13:34:14.660 主程式收到快捷鍵，13:34:15.137 背景程序嘗試切換，13:34:15.138 回報 server is not connected! doCommand data discard。13:34:17.418 再次出現同樣順序。原廠程序與裝置接手檢查成功不能代表跨機連線可用。尚未定位未連線原因。本輪只讀取狀態，未重置、重開或重試。
+
+### 2026-12-22 13:38 使用者重新拔插後恢復雙向登入
+
+使用者回報已重新拔插。Mac 唯讀檢查顯示 13:37:54 裝置移除，13:38:01 重新偵測，13:38:03 原廠重新開啟裝置。13:38:23.904 原廠記錄 remote has login，13:38:23.937 記錄 did login to remote，接著有多筆 Send alive msg done。GoBridgeDemonU3 持有 USB 介面。使用者隨後確認按 F1 可正常切換滑鼠與鍵盤。未重啟 NativeKM。
+
+<a id="vendor-recovery"></a>
+### 2026-12-22 斷線偵測與原廠接手驗證
+
+`Monitor.swift` 維持 Pipe 4 接收及 Pipe 3 寫入各自計時，2 秒警告、10 秒中止。登入後的單次檔案、圖片、通知與固定文字送出流程，在原有就緒條件之外，還要求最近 2 秒內收、送都曾成功完成，不能只靠較早的累計次數。Pipe 2 資料及查詢管道成功均不能代替心跳。超時時輸出 `Heartbeat timeout` 和 `Heartbeat stopped`，列出接收間隔、目前寫入等待時間、登入前後與收發次數。stalled=both 表示兩方向都至少達警告門檻，其中至少一項已達中止門檻。13:28 的案例為接收間隔 10022 ms，第二筆寫入已等待 9600 ms。
+
+`image-trial.zsh` 的實機模式結束時照原流程重開原廠程式，再由 `vendor-recovery.zsh` 檢查。第一次重開後以 90 秒為輪詢期限，每輪間隔 2 秒，系統查詢本身另耗時間。不額外重啟、不重置 USB、不重試測試。僅在恢復期間讀取原廠固定連線事件，依本次起始時間、背景程序 PID 與最近開啟裝置的紀錄篩選。只把分類結果寫回當次日誌。
+
+| 退出結果 | 判讀 |
+|---|---|
+| 保留原測試退出碼 | 確認兩程序存活、目前背景程序持有 SmartKMLink、同次開啟後觀察到 Remote app on、兩方向登入及登入後最近 10 秒至少兩個不同時間的心跳寫入回呼，未見隨後的失效事件。 |
+| 12 | 無法啟動或確認原廠接手 USB。 |
+| 13 | 已確認 USB 接手，但未確認通訊。可能是明確斷線、尚未登入、心跳證據不足，或系統日誌不可用。 |
+
+`trial status` 仍是 NativeKM 本身的結果，請另查原廠恢復狀態。移除、關閉、暫停、登出、遠端離線、未連線及心跳讀寫錯誤會使舊登入證據失效。無法取得日誌時回報 logUnavailable。登入和心跳寫入只代表觀察到的事件，不能保證後續通訊持續或 F1 可操作。仍以使用者實測切換為準。此檢查只適用於這支腳本，不變更獨立 Reconnect 或 USB 重置工具。
+
+`./build.sh` 包含心跳回放及 `zsh -f test-vendor-recovery.zsh` 離線測試。以 macOS 已存在的 13:31:05–13:34:20 和 13:38:01–13:38:30 兩段紀錄回放分類器，結果依序為 disconnected、loginAndHeartbeat，符合使用者當次對 F1 的回報。尚未以新版實機腳本驗證；未判定最初的斷線根因。
+
+<a id="first-heartbeat"></a>
+### 2026-12-22 等不到第一筆遠端心跳時的恢復研究
+
+只使用歷史檔、macOS 已存在的事件及本機原廠二進位檔。未執行原廠內部函式、未操作 USB、未新增監聽服務。當天回查 12/18 與 12/21 的故障時段未取得同級的原廠事件，不能將 12/22 的完整機制推定到每次斷線。
+
+#### NativeKM 端
+
+在本目錄以 zsh 執行下列唯讀統計，限定 2026 年 12 月現有單次測試及混合模式中具有 ready=true 和 Final 的檔案。這些是歷史測試的便利樣本，不能用來估計日常斷線機率。
+
+```zsh
+awk -f replay-heartbeats.awk ../../../logs/{clipboard-sync,file-notice,finder-file,fixed-image,mac-screenshot,reverse-file,reverse-image,sample-file,selected-file}-202612[12][0-9]-*(N)
+```
+
+56 份全部出現控制查詢 02 03，包含 4 次 receiveGap。這四次均在登入前，Pipe 2 未完成任何資料讀取，Pipe 3/4 都有未完成的作業。12/18 14:36、12/21 17:05、12/22 13:28 各只有一對心跳，12/18 14:44 沒有心跳。其餘 52 份有第二對回呼，44 份相差至多 1 ms，最晚第二次回呼在啟動後 7,851 ms。時間接近可能是同輪派送，不能據此推論裝置內部時序。沒有證據表明解析剪貼簿或檔案路徑引起這四次中止。保留原 10 秒心跳中止限制。
+
+#### 原廠狀態與恢復條件
+
+OTiTransfer.framework/OTiTransfer，x86_64，SHA-256 `d5494345c28af218b8bce51a4dfd84e9eaa3fd305ce1eba82a525ccf61c3fd8f`。依 otool -ov、-tvV 與常數區交叉核對，以下為映像偏移。
+
+| 偏移 | 觀察 |
+|---|---|
+| 0x479B–47ED、0xA2B8–A2CF | 原廠定時檢查遠端程式與裝置，間隔分別為 1 秒和 0.5 秒；程式端比較常數為 2 秒。 |
+| 0x4E56–4F24 | readAliveMsgDone 成功才更新接收時間，在 _remoteAppOn 從 0 變 1 時記錄 Remote app on。 |
+| 0x5748–57C5、0x5918–595F | checkRemoteApp 在該旗標為 0 時直接返回。旗標為 1 且距上次接收超過 2 秒才進入離線處理。最多查詢四次裝置狀態，每次可等 300 ms；若第二狀態位元組的 0x02 位一直存在，會走 closeDev、openDev。 |
+| 0x5FF0–6134、0x6301–631B、0x64AC–6519 | 另一條 checkRemoteDev 路徑在程式旗標為 0 時檢查裝置。裝置已標上線、未暫停且狀態仍為 02 03 時可直接返回。這條分支沒有依首筆心跳等待時間重新開啟的判斷。 |
+| 0x4735、0x4D8A–4DBD、0x5B6B–5BA1 | Send alive msg done 僅在計數器舊值 0 到 9 時印出，且在檢查非同步結果之前。它是回呼證據，不能當作成功或持續心跳的唯一證據。不可因為十次後缺少此訊息就重開。 |
+| 0x4AA8–4B12 | resetOtiDev 另含 setCableSpeed、closeDev、等待與 openDev。這和既有 IOUSBHostDevice reset 不同。未證明本輪走過此方法，未嘗試變更速度。 |
+
+12/22 10:45–13:39 的系統日誌中，10:59、11:08、12:29、12:39、13:13、13:21 起的六段原廠工作階段，皆先有 Remote app on、off，再由同一 PID 關閉、重開裝置，最後觀察到雙向登入。首段共三次開啟，其餘各兩次。以各段登入後數秒的歷史事件回放，新版都判為 loginAndHeartbeat。不能只因裝置第一次關閉就推定必須外部重啟。
+
+13:31:06.667 開啟裝置，13:31:11.670 等待心跳，13:31:11.713 送出。最初十筆狀態檢查的最後兩筆為 1 0 2 3 0，裝置旗標已開，卻未見 Remote app on 或登入。13:34:15 捨棄切換命令。13:37:54.225 才看到寫入回呼，且同時出現讀寫錯誤 e00002ed（本機 SDK 的 kIOReturnNotResponding），隨後裝置移除。相隔 402.512 秒，不能把拔插時的錯誤當成最初原因。13:38:15.296 再等候、13:38:23.643 才見 Remote app on，相差 8.347 秒，隨後雙向登入且使用者確認 F1 正常。
+
+因此已能解釋這次卡住時，原廠依賴既有心跳的自動重開分支為何可能一直不會執行。Windows 程序、主機 USB 控制器及橋接晶片哪一端最先停滯仍未判定。控制查詢正常不代表資料通道可用。
+
+#### 離線恢復模型
+
+`vendor-recovery.zsh` 加入 waitingFirstHeartbeat、firstHeartbeatStalled。後者只在同次開啟有等待與送出記錄，超過 20 秒仍未見遠端上線、登入或寫入回呼時標示。這是保守的觀察門檻，並非韌體規格。日誌可能不完整，狀態只供診斷。實際腳本仍不會據此重開、重置或重送。
+
+`recovery-model.awk` 只供離線模擬。輸入為單調秒數、程序代次、裝置代次、分類與守衛狀態。僅在已明確授權、沒有傳輸、同一程序及裝置連續兩次確認首筆停滯且間隔至少 3 秒時，輸出一次 wouldRestart。假設正常重啟後僅採信新程序，限 90 秒，未恢復即停止。不能判定閒置或未授權時不得執行。未實作任何實機重啟動作，不能據此保證重啟有效。以 `zsh -f test-vendor-recovery.zsh` 回放拒絕、等待、單次重啟及重啟後仍失敗等情境。
+
+<a id="controlled-recovery"></a>
+### 2026-12-22 受控單次恢復原型
+
+此工具從前景手動啟動一次，正常使用與既有傳檔結束流程均不會自動執行。未增加常駐程序、排程、USB 重置、強制終止、重送或重啟 Windows 的功能。保留獨立的 KMLink Reconnect 和 SmartKMLinkReset。原型只針對原廠已開啟 SmartKMLink 但初次心跳收送持續沒有進展的情況，不能修復所有斷線。
+
+**離線測試**　在本目錄執行 `zsh -f test-vendor-recovery.zsh`、`zsh -f test-recovery-controller.zsh`、`zsh -f test-session-history.zsh`、`zsh -f test-switch-observation.zsh` 或 `./build.sh`。測試以假時間、合成系統事件和模擬操作取代真實程序、裝置、使用者確認及重開。舊 recovery-model.awk 仍只用於模擬對照。實際控制流程在 recovery-controller.zsh，作業系統操作只由 recover-once.zsh 提供。
+
+**實機界線**　以下三個模式均需先取得當次明確同意，彼此不能代替。不能用來故意製造故障。
+
+- `zsh -f recover-once.zsh --observe-only` 從目前 GoBridgeDemonU3 啟動時間開始，以 UTC 查詢固定類別的日誌。查詢前後核對 USB、持有人、主程式及背景程序的 PID 與啟動時間。只輸出固定分類與退出碼，不顯示重開確認框、不重啟、不重置 USB、不存取剪貼簿。
+- 2026-12-22 14:32 舊版唯讀實測在查詢日誌前回報 `identityUnconfirmed`（5），當時無法定位是哪個程序或哪個步驟。新版以 C 語系和 UTC 讀取單列 `ps -o lstart=`，只允許調整水平空白與日期欄位補位。轉換後必須逐欄核對日期、星期和時間。若查詢前需要舊版不接受的空白調整，另報 `spacingNormalized`。這項提示本身不代表連線成功。
+- 啟動時間驗證失敗仍以 5 停止。`Recovery birth=<main 或 daemon>.<before 或 after>.<原因>` 指出程序及日誌查詢前後的失敗位置。原因包括 `invalidPID`、`psFailed`、`empty`、`multipleRows`、`unexpectedFormat`、`dateRejected`、`calendarMismatch`、`changed`（同一 PID 啟動時間有變）。不輸出原始程序資料、時間、路徑或日誌內容。
+- 唯讀判斷以最近一次裝置開啟後的遠端上線、雙向登入和後續兩個不同時間的寫入回呼為準。查詢結束時兩筆都在最近 10 秒內才回報 `loginAndHeartbeat`。原廠只記錄最初幾次回呼，較舊的完整證據標為 `sessionHistoryOnly`，表示曾連線，目前狀態未確認。後續斷線、錯誤、重新開啟或重新登入會使舊回呼失效。若日誌已輪替而找不到開啟事件，`usbOnly` 只表示原廠持有 USB。查詢失敗為 `logUnavailable`，時間異常為 `historyUncertain`。上述結果都不能證明 F1 可用，也不會觸發重啟。
+- 2026-12-22 14:37 唯讀實測主程式與背景程序都回報 `spacingNormalized`，查到先前的登入與心跳，結果為 `sessionHistoryOnly`（14）。原廠最初的心跳回呼停止列印後，閒置時無法靠這些紀錄持續確認連線。
+- 新增唯讀輔助訊號。靜態核對 GoBridgeDemonU3 x86_64（SHA-256 `6f0c10fa76112718c31747b47696b2f3b61fc1444e2e47f62248acb0e5e925f7`），0x28277–0x28291 在分派前印出 `Client commandID: %X`（字串 0x35a29）。只查完整符合 A1、A7 的固定事件。已有同一工作階段的雙向登入和兩次回呼，近期心跳不足，但查詢結束前 10 秒內有登入後的回覆分派紀錄，才回報 `recentReplyDispatch`（15）。後續斷線、資料管線錯誤或重新開啟會使紀錄失效。分派不保證處理成功、時序對應、雙向暢通或 F1 可用。閒置、日誌缺失或查詢較慢都可能看不到近期事件。此訊號不啟動恢復，也不改變重啟前後的驗證。12/22 14:40 單次查詢仍為 sessionHistoryOnly（14），未驗證到 15。
+- `zsh -f recover-once.zsh --observe-switch-60s` 是獨立的一次性被動觀察。保持兩端清醒並備妥本機鍵鼠。看到 `SWITCH_OBSERVATION_READY seconds=60` 後，按平常方式用 F1 切換，確認鍵鼠是否可用，再切回。切換失敗時不必反覆按。看到 `SWITCH_OBSERVATION_ENDED` 後停止操作，等待統計。這兩個標記只表示時間範圍，最後效力以退出碼為準。工具不發送按鍵或封包、不讀寫剪貼簿、不重啟或重置。觀察期間持有既有重連鎖，勿同時使用重連工具。
+- 結束後才查詢一次系統日誌，按兩個程序的 PID 及角色篩選，僅統計開始至未滿 60 秒的事件。查詢前後須通過身分、裝置與持有人檢查。程序更換、時鐘異常或查詢失敗即捨棄統計。只輸出各類次數與觀察期間的分類，不輸出按鍵值、方向、時間、程序編號或原始日誌。未安裝監聽服務。
+- `hotkey` 為背景程序收到切換要求，`state` 為切換狀態紀錄，`xml` 為主程式接到切換訊息，`reply` 為 A1/A7 分派，`discarded` 為未連線時捨棄命令，`offline` 為離線、暫停或關閉事件，`opened` 為裝置開啟，`errors` 為心跳或資料通道的讀寫錯誤及中止事件。各項為獨立事件數，不能推定因果、實際按鍵次數或成功率。日誌延遲或閒置可能造成零筆，仍需使用者確認切換結果。
+- 2026-12-22 15:03 原版 60 秒實測，使用者確認 F1 去回均成功。實測 hotkey=4，其餘七項都是 0。因此不能用缺少 A1/A7 或狀態回報判定斷線。13:34 失敗案例則有切換要求和未連線捨棄命令。新分類以這兩種事件組合做合成回放，沒有重讀實機日誌。
+- 新版 `Switch window` 依下列順序輸出一個分類。涵蓋整個 60 秒，即使之後恢復，較早的異常仍保留。僅供診斷，不判斷當下能否使用 F1，也不參與重啟決策。
+  - `suspectedDisconnect` 有未連線捨棄命令、離線、暫停、關閉或通訊錯誤。這些事件未必由切換造成。
+  - `reopenedUnconfirmed` 有裝置開啟，無上述異常，尚未核實重新登入。
+  - `switchActivity` 有切換要求、狀態或切換訊息，沒有上述異常或開啟事件。即使只有本機要求也會列入，須向操作者確認結果。
+  - `replyOnly` 只有 A1/A7 回覆分派，不能確認鍵鼠狀態。
+  - `idleUnconfirmed` 未見符合條件的活動，可能為閒置或缺少日誌。查詢失敗、時鐘異常或身分改變則不輸出分類。
+- `zsh -f recover-once.zsh --recover-once` 只在故障自然復發、兩端清醒、有本機鍵鼠、可確認沒有傳輸，且使用者另行授權後執行。此模式仍從執行前 10 分鐘起查詢，不採用唯讀模式的歷史判定。遇到等待首筆心跳時先留最多約 25 秒讓原廠自行恢復。判定條件為同一裝置開啟後有等候和送出紀錄，超過 20 秒仍未見遠端上線、登入、寫入回呼或再次送出。僅有快捷鍵被捨棄不足以啟動恢復。若曾出現此失敗快捷鍵，不用它抹去已存在的首筆等待證據。
+- 原廠持有 USB、兩個程序的 PID 與執行檔位置、USB 位置及 registry ID 均須符合，且沒有 Heartbeat30。工具共用兩個重連腳本的鎖。至少相隔 3 秒核對同一次開啟、等待及送出的時間，兩次均符合才顯示 Mac 確認框。時間只在記憶體中比對。無可靠的跨機傳檔忙碌旗標，須由本人現場確認兩端都閒置並維持閒置。預設取消，30 秒未確認不重開。確認後再核對一次。
+- 只向指定 PID 與 bundle 路徑相符的原廠主程式請求正常退出。最多等候約 25 秒，主程式與背景程序都退出、裝置未替換且沒有 NativeKM 才正常開啟一次。收到中斷時若已開始退出，會嘗試完成同一次恢復，不重複啟動。若程序未退出、USB 裝置改變或啟動失敗，可能需人工重開。只採信新的兩個 PID 和新啟動後的通訊事件。控制判斷與驗證採 90 秒期限，系統查詢與必要的退出清理另計。結束仍需使用者以 F1 確認鍵鼠。
+
+| 退出碼 | 意義 |
+|---|---|
+| 0 | 觀察到登入與心跳證據，尚未驗證實際鍵鼠 |
+| 2、3、4 | 參數、環境或鎖定檢查失敗 |
+| 5、6、7 | 身分或程序條件不符、證據不足或變更、僅觀察到停滯 |
+| 8、9 | 取消或確認期限已過 |
+| 10、11 | 退出要求未獲確認，或無法確認完整退出與重新啟動 |
+| 13 | 沒有驗證到重啟後的連線 |
+| 14 | 唯讀模式查到過去的登入與回呼，但缺少近期證據 |
+| 15 | 唯讀模式觀察到近期回覆命令分派，心跳仍待確認 |
+| 16 | 已完成 60 秒觀察並取得統計及分類，未判定當下連線健康 |
+| 130 | 收到中斷 |
+
+本輪另在隔離暫存目錄以假程序、假 USB、合成日誌與模擬使用者事件驗證入口。唯讀模式零次退出與開啟，取消時零次退出與開啟，正常流程與退出時中斷各僅一次退出與開啟。確認框及正常退出腳本只做語法編譯，沒有操作實機。這些結果不能證明真實原廠程式會成功退出、重新登入或恢復 F1。
+
+### 2026-12-22 15:17 Windows → Mac 單檔實測成功
+
+本機摘要 `logs/reverse-file-20261222-151721-sGR1yX`。單筆檔案通知通過雙欄位及來源驗證，Mac 確認下載後只送出一次要求，收到 WINDOWS_FILE_WRITTEN，trial status 0。使用者確認 Finder 貼上成功，檔名、大小和內容均與 Windows 原檔相符，未另做逐位元組比對。原廠恢復至 loginAndHeartbeat，未另測 F1。本次確認提示和寫入結果同批傳回，聊天中的確認提醒晚於實際操作。驗證範圍限本次單一 UTF-8 文字檔。
+
+
+<a id="binary-file"></a>
+### 2026-12-22 雙向二進位單檔與多區塊傳輸
+
+一次只傳一個非空一般檔案。沒有固定的單檔容量上限，Mac 送出時每個 0xA3 區塊最多 8 MiB，接收時另支援 [Windows 大區塊](#windows-large-block)。大小需可由本機整數與協定表示，外框序號不得回繞。原廠 Windows 對多區塊、超過 4 GiB 的大小欄位仍需實測。原本的圖片剪貼簿大小限制不變。
+
+- Mac → Windows 使用 [Finder 複製](#finder-file)，原始位元組不經轉碼。來源核對後串流寫入沒有目錄項目的私人暫存快照，傳送時每次只讀取一框，不再開啟原檔。快照在結束時釋放。
+- Windows → Mac 使用[下載前確認](#reverse-file-confirm)。所有通過安全檢查的單一非空一般檔案都按原始位元組傳送，沒有副檔名白名單。無副檔名、多重副檔名、含 NUL 或非 UTF-8 內容都不轉碼。傳輸不驗證內容格式或安全性，請只接收可信的檔案。工具不會自動開啟、執行或解壓縮。
+- 每塊核對檔案 ID、總塊數、序號、長度及片段順序，再寫入私人暫存檔。完成訊息和工作階段驗證通過後才發布 Finder URL。傳輸中斷或發布失敗時清理本次未完成副本，成功副本保留。來源快照與接收副本都需要足夠的本機磁碟空間。貼入 Finder 可能再佔用一份空間。
+- 保留複製、貼上及確認期限、心跳和單次寫入逾時。進行中的單檔傳輸不再因舊版固定總時限而停止。失敗不自動重試，不更改重連工具。
+- 離線執行本目錄及 `../FileClipboard` 各自的 `./build.sh`。專項模擬透過 `zsh -f image-trial.zsh` 搭配 `--simulate-reverse-file`、`--simulate-finder-file`、`--simulate-selected-file`。合成資料驗證按位元組傳輸，不驗證文件應用程式能否開啟。實機兩個方向各需取得當次同意。
+
+2026-12-22 離線結果：兩個建置腳本及三個單檔模擬入口均通過。反向 48 項含合成 PDF、XLSX、PPTX、PNG、ZIP 和 BIN 副檔名。33,554,435 bytes 的合成檔案經五個區塊接收、寫入、模擬 Finder 重新複製及回傳後逐位元組相符。另驗證跨區塊 UTF-8、錯誤塊號、提早完成及區塊總數不符。4 GiB 邊界只測大小欄位，未做該容量的實檔傳輸。
+
+### 2026-12-22 單檔檔名支援半形加號
+
+15:36 使用者確認未按 Ctrl+C，接收逾時。15:41 重試紀錄 `logs/reverse-file-20261222-154150-ZFHwbl` 顯示單列雙欄相符，來源檢查拒收末段檔名（`reason=leaf`），未要求下載。使用者確認檔名有加號，舊規則會拒收此字元，無法判定有無其他原因。原廠程式恢復至 loginAndHeartbeat。
+
+兩個方向的單檔檔名現可包含半形 `+`，保留字元原值。Finder 檔案 URL 的 `%2B` 依原有 URL 規則解碼，Windows 原始路徑不做 URL 解碼。Windows 來源目錄仍沿用原字元限制。ASCII 和 UTF-16LE 必須逐字對應，任何欄位將加號換成空格都拒收。檔名長度、保留名稱、路徑穿越、替代資料流、身分及本機確認規則不變。
+
+### 2026-12-22 單檔取消副檔名白名單
+
+15:47 實測紀錄 `logs/reverse-file-20261222-154747-K00kYA`。含半形加號的檔名和雙欄來源已通過，本機確認後發出一次下載要求，舊版在內容檢查回報 `Stopped: content`。使用者確認副檔名是 `.exe`，舊版將未列入清單的檔案視為 UTF-8 文字，未發布至剪貼簿。原廠程式恢復至 loginAndHeartbeat。
+
+新版移除副檔名判斷與文字解碼，保留檔名和路徑限制、雙欄一致性、使用者確認、工作階段、區塊順序、長度與完成框檢查。接收時在私人目錄排他建立權限 0600 的檔案，不套用來源執行權限。這項變更僅適用單檔傳輸，不改變文字或圖片剪貼簿的驗證。
+
+### 2026-12-22 16:02 Windows → Mac 單一二進位檔實測成功
+
+本機摘要 `logs/reverse-file-20261222-160218-qwinbX`。含半形加號的 `.exe` 通過來源驗證，Mac 確認後發出一次下載要求，收到 WINDOWS_FILE_WRITTEN，trial status 0。使用者確認 Finder 貼出的檔名及大小與 Windows 原檔相符。Mac 暫存副本實測 7,588,512 bytes、權限 0600，未執行檔案或逐位元組比對。原廠程式恢復至 loginAndHeartbeat。確認提示和寫入結果同批傳回，聊天提醒晚於確認操作。檔案小於 8 MiB，多區塊傳輸仍待另行授權實測。
+
+### 2026-12-22 Windows → Mac 多區塊長度診斷
+
+16:09 實測紀錄 `logs/reverse-file-20261222-160942-zzQd3l`。使用者回報選取 100 多 MB 檔案。來源驗證通過，確認後一次下載要求，隨後 `Stopped: length`、trial status 1，未發布 Finder URL。原廠恢復至 loginAndHeartbeat。舊紀錄沒有區塊欄位，無法確定哪一項不符，亦未證明 Windows 使用不同的分塊大小。
+
+新版在 0xA3 標頭、檔案 ID 及跨塊順序通過檢查後，於第一塊及標頭數值不符時輸出 `Reverse file block`。expectedTotal、actualTotal 為預期與收到的總塊數，expectedNumber、actualNumber 為從 1 起算的塊號，expectedBytes、actualBytes 為預期與宣告的該塊資料長度。maxParts 是允許的片段上界，actualParts 是宣告片數，wrapped 表示外層 0x3A。收到值沿用現行 LE 解讀，不自動切換位元組順序或改用對端的分塊參數。
+
+`Reverse file length` 只回報第一個拒收原因。依序檢查 totalBlocks、blockNumber、blockBytes、maxParts。後續另分辨非尾片長度、封裝過長或截斷、尾端資料、附加欄位長度與格式、暫存寫入邊界。part 從 0 起算。保留原本的 length 停止碼和所有拒收條件，不輸出檔名、路徑、內容、檔案 ID 或工作階段 ID。
+
+離線 `zsh -f image-trial.zsh --simulate-reverse-file` 共 59 項通過。109,051,907 bytes 合成檔依目前規則分 14 塊，核對 Mac 暫存副本與原始合成資料一致。另以合成的 1 MiB 分塊及從 0 起算的塊號同時製造多項差異，確認首因為 totalBlocks 且不發布。該例只驗證診斷功能，後續實測的首塊標頭見下節。
+
+<a id="windows-large-block"></a>
+### 2026-12-22 Windows → Mac 大區塊接收
+
+16:15 實測紀錄 `logs/reverse-file-20261222-161535-Oisqg2`。原廠宣告共 6 塊、塊號 1、33,547,136 bytes、128 片、無 0x3A 外層。舊版預期 21 塊、塊號 1、8,388,608 bytes、最多 33 片，第一個差異為 totalBlocks。當次未發布檔案，原廠恢復至 loginAndHeartbeat。只有首塊標頭來自實機，後續排列仍須實測。
+
+- WindowsReceiveLayout 僅在接收單檔時使用。預設保留 8 MiB 規則。收到首個 0xA3 時，若總塊數與原規則不同，只有符合已核對檔案大小按 33,547,136 bytes 向上取整的總數，才會檢查大區塊格式。該容量等於 128 × (262144 − 40 − 17)。兩種格式都只需一塊的小檔維持舊規則。Mac 發送端、圖片與文字模式不變。
+- 依本機選定容量核對塊號、塊長和片數，首塊標頭通過後記錄 `Reverse file layout`，同一次傳輸不能切換格式。每個完整大塊必須有 128 片，末塊必須剛好符合剩餘長度。片段索引、外框序號、訊息序號、檔案 ID、工作階段及尾端驗證沿用原檢查。全部完成前不發布 Finder URL。
+- 合成測試用 167,772,163 bytes 重現舊規則的 21 塊及新規則的 6 塊，這個檔案大小並非實機原檔的量測值。另測剛好一個完整大塊、超過 8 MiB 的單塊、127 或 129 片、錯誤序號、尾塊長度及工作階段、第二塊改回舊格式。實測程序沿用[下載前確認](#reverse-file-confirm)，每次另行取得同意。
+
+### 2026-12-22 16:26 大檔中止後的 USB 交易逾時與裝置移除
+
+使用者確認未碰 USB 或 Hub，F1 無法切換。唯讀調查，未重啟、重置或重試。時間均為 Mac 本機時間。
+
+| 時間 | 來源及觀察 |
+|---|---|
+| 16:26:23 起 | `logs/reverse-file-20261222-162623-tdiamw` 選定 33,547,136 bytes、6 塊。首塊 128 片後在下一框停止，order 未細分。控制介面關閉回傳 0。原廠接手後 loginUnconfirmed，90 秒未確認登入。 |
+| 16:28:21.806–24.808 | macOS 統一日誌中原廠 GoBridgeDemonU3 開啟裝置，checkRemoteDev 回報 Remote device on。 |
+| 16:28:30.395–16:29:47.375 | 15 次 checkRemoteDev error e0004051，約每 5.5 秒一次。SDK usb/USB.h 定義為 kIOUSBTransactionTimeout。 |
+| 16:29:51.092–51.108 | e00002ed（SDK IOReturn.h 的 kIOReturnNotResponding），接著 51.094 原廠 USB Device removed，51.108 macOS icdd 在 0x133000 記錄 SmartKMLink 七筆介面移除，同一裝置。 |
+| 16:29:51.307 | runningboardd 收到背景程序 proc_exit，晚於裝置移除通知。 |
+| 16:33–16:38 | 監測前置檢查退出 5，未開始計時。ioreg 中找不到 SmartKMLink，主程式仍在，背景程序不在。上游 00130000 與相鄰 00134000 Hub 仍可見。00133000 的位址指派失敗與列舉失敗累計各 8，過電流 0。沒有事前基線，不能歸為本輪八次失敗。pmset 16:25–16:38 可見記錄未見 Sleep、Wake、DarkWake。 |
+
+本機 OTiTransfer x86_64 的 checkRemoteDev: 在 0x600D 呼叫 getDevStatus:（0x5F3C 的 0xC0/0xF1、長度 2，是 USB 控制要求）。0x5F78 僅在 kIOReturnNoDevice 進入這一處通知分支。查詢失敗時 0x6015 跳到 0x637E 返回，這條路徑不會主動重開。與 13:31 等首筆心跳時不同，這次控制查詢已連續逾時，裝置其後從 macOS 消失。
+
+16:15 的上一輪在首塊標頭拒收後，16:16:25 已重新登入。這次在第一個完整大塊後中止。ReverseFileLink.finish 只取消未完成的本機請求，沒有對 Windows 發送傳輸取消命令。未完成傳輸是否使對端或橋接晶片卡住仍是假設。缺 Windows 同時段狀態和裝置端證據，不能判定晶片、線路、電源或主機端哪一端先異常。下次優先記錄跨區塊 order 首因及移除前後的埠統計差值，不以此自動重啟或重置。
+
+### 2026-12-22 跨區塊順序診斷及取消通知離線原型
+
+上次 `logs/reverse-file-20261222-162623-tdiamw` 只保留 order，無法回推下一框的實際命令和序號。本版不放寬接受條件。實機入口 `--live-reverse-file-once` 仍須另行取得同意，仍只送一次下載要求，不自動發送取消命令。
+
+- `Reverse file order` 在停止前記錄第一個不符條件、預期塊號、固定命令分類、從零起算的片段索引、片數，以及相對上一資料框的序號差。未印出檔名、路徑、內容、群組 ID 或檔案 ID。非首片不解讀資料內容。此輪舊版跨塊要求 serialDelta=1、messageDelta=1，塊內續片為 1、0。大區塊的現行規則見下節。blockSerial 與 blockMessage 分開，其他分支另辨識重複確認、未知命令、封裝、片段索引與片數不符。順序驗證仍失敗時不發布。
+- [原廠群組取消分析](../FileClipboard/README.md)所述 0x11 僅在模擬中啟用。收到本次有效 0xA1、下載要求寫入完成、至少一塊已完成，下一塊 0xA3 檔案 ID 正確但順序或長度不合時，才考慮通知。要求近期雙向心跳、剪貼簿版本不變、原廠未執行、送出管道正常。僅使用本機建立的群組 ID。模擬最多嘗試一次，輪詢上限 32 次並檢查 250 ms 期限。逾時取消本機操作，失敗也保留原始拒收原因。writeCompleted 只表示模擬寫入完成，不能推定 Windows 已停止傳送。
+- 離線 78 項反向單檔模擬含 167,772,163 bytes 六塊成功路徑，另有跨塊序號異常、重複確認及插入中繼資料，取消停用、逾時、短寫、送出遭拒、管道不可用及檔案 ID 不符。未驗證 Windows 對取消通知的處理或斷線改善。
+
+### 2026-12-22 17:27 Windows 大區塊訊息序號
+
+使用者回報重新插拔 Mac 端 USB 後恢復正常。此輪單次實測 `logs/reverse-file-20261222-172750-FBbhco` 在第一塊 128 片後，第二塊為直接 0xA3、索引 0、128 片，檔案 ID 及外框序號通過，serialDelta=1、messageDelta=2。舊版在檢查第二塊的塊號與長度前回報 blockMessage，trial status 1，未發布、未送取消。原廠重新接手達 loginAndHeartbeat，F1 仍須本人確認。
+
+新版只允許 Windows 大區塊的連續直接 0xA3 使用跨塊訊息序號差 2。第二塊通過標頭檢查後，固定為 1 或 2，往後每塊都須相同。外框序號仍必須逐框加 1，塊內訊息序號不變。8 MiB 格式和含 0x3A 的跨塊邊界仍只接受差 1。拒絕回繞、重複和中途改變差值。保留長度、塊號、檔案 ID、工作階段、片段與完成驗證，實機取消通知仍停用。17:27 實機只證實第一個跨塊差值，其餘區塊見 17:33 重測。
+
+### 2026-12-22 17:33 六塊資料後的獨立屬性框
+
+使用者在測試前確認 F1 正常。紀錄 `logs/reverse-file-20261222-173314-o2nLvR` 顯示 6 塊，首塊 33,547,136 bytes、128 片，跨塊 serialStep=1、messageStep=2。接收器每次通過完整區塊驗證並寫入私人暫存檔才遞增 block。6 塊之後下一框回報 unexpectedCommand、block=7、command=metadata、index=0、count=1、serialDelta=1、messageDelta=1，代表下一個命令是獨立 0x37，不是第七個資料區塊。未發布 Finder URL，trial status 1，原廠恢復至 loginAndHeartbeat。當時未記錄此框長度或路徑長度，也未驗證後續完成訊號。
+
+接續離線修改只在資料全部到齊、末塊未封裝、無未完成片段時，允許一個獨立 0x37。外框及訊息序號均須較末資料框加一，單片長度必須為 33 bytes，偏移 29–32 的路徑長度四個位元組皆須為零。忽略屬性與時間，不將其套用到檔案。仍須驗證獨立 0xA7 和原工作階段，逾時、重複或未通過驗證都不發布。實機取消通知維持停用。
+
+反向單檔專項 94 項離線模擬通過。167,772,163 bytes 合成檔以 6 塊加獨立無路徑屬性框及 7 bytes 完成訊號接收後逐位元組比對相符。這是合成資料的結果，實機驗收仍待逐次確認。
+
+### 2026-12-22 17:43 Windows → Mac 六區塊單檔貼上成功
+
+實測紀錄 `logs/reverse-file-20261222-174341-vPnzSM`。使用者確認 Finder 可以貼上。首塊 33,547,136 bytes、128 片，共 6 塊，跨塊 serialStep=1、messageStep=2。資料收齊後通過單一無路徑 0x37 及同一工作階段 0xA7 驗證，WINDOWS_FILE_WRITTEN、trial status 0。未另逐位元組核對 Windows 原檔。心跳最大接收間隔 6,914 ms，未達 10 秒停止門檻。原廠接手 USB 後 90 秒未確認登入與心跳，腳本 exit 13。使用者隨後確認 F1 可正常切換滑鼠及鍵盤。此例顯示 exit 13 不能單獨判定切換失敗，紀錄也無法確定實際恢復時間。
+
+### 2026-12-23 09:50 Mac → Windows 大檔實測中止
+
+本機摘要 `logs/finder-file-20261223-095059-bsAMlJ`。Finder 單檔確認後出現 FILE_PASTE_READY，Windows 提出的 0x10 要求通過比對。使用者回報 Windows 顯示約 16 MB 後中斷。Mac 目前每塊 8 MiB，此觀察接近兩塊，未確認精確進度。SampleFileLink 自行管理的檔案寫入未逐框記錄回呼，本次沒有 finalWrite，不能用登入框或心跳數推算 Windows 寫入量。
+
+Pipe 4 接收間隔 10,091 ms，Pipe 3 寫入已等 9,093 ms，Pipe 2 仍等待資料。最大主迴圈間隔 172 ms。10 秒心跳保護觸發 receiveGap，trial status 1，原廠重新接手達 loginAndHeartbeat，使用者確認 F1 正常。當次紀錄無法區分資料傳輸期間心跳延遲和資料管道也已停滯。
+
+
+### 2026-12-23 Mac → Windows 單檔逐塊寫入與心跳診斷
+
+`Selected file progress` 只在 Windows 取檔要求驗證通過後產生。使用與心跳相同的相對毫秒時間，記錄 blockStart、blockComplete、heartbeatChange、periodic 和 stop。停止前先取得最後一筆狀態，沿用既有取消與清理流程後才輸出。這些數值不參與心跳、重試、權限或檔案驗證。
+
+- phase 區分 ack、data、finish。block 與 part 從 1 起算，每個完整 8 MiB 區塊含 33 片。queuedBytes 是已成功提交 USB 要求的累計檔案資料量，completedBytes 只計入已通過足長、成功與期限檢查的回呼。兩者都排除封包標頭、填充及控制框，不能代替 Windows 落盤驗證。
+- pipe1=waiting 代表尚無回呼，ageMs 是自該框送出起的時間。callback 表示回呼已到但仍未被計入（例如短寫或同一輪心跳先逾時），另列返回碼和長度。idle 表示沒有待處理的寫入。dataGapMs 是最後一次已驗證資料寫入到當下的間隔。
+- blockMs 是本塊開始準備至觀察點或末片完成的時間。maxFrameMs 是本塊已完成資料框從 USB 提交開始到回呼的最長時間。maxPrepareMs 包含每框安全檢查、狀態查詢、封包生成與比對，blockGuardMs 只累計本塊逐框原廠程序檢查時間。保留原有每次寫入前的檢查，原始寫入逾時計時點不變。
+- beatInGapMs、beatOutGapMs 是距心跳監測器上次接受收、送回呼的時間，beatPendingMs 是正等待的心跳寫入時間。沒有樣本以 none 標示。2 秒警告、10 秒中止和 120 秒貼上期限不變。即使檔案仍在寫入，也不能替代心跳。
+
+離線命令 `zsh -f image-trial.zsh --simulate-selected-file` 使用 25,165,825 bytes 的四塊合成檔。第三塊首片開始模擬停滯，資料與心跳都停住時 completedBytes 為 16,777,216；只停心跳時仍寫到 23,067,695，兩者均依預期觸發 receiveGap。只停資料寫入時心跳仍有進展，10 秒後由寫入逾時中止。另測短寫不計入、3 秒後恢復、正常傳完及每次程序檢查模擬 64 ms 的情境。09:50 舊紀錄中 25 秒後的九次週期檢查為 63–64 ms，逐框檢查耗時未知。以 64 ms 模擬時每個完整區塊累計 2,112 ms，該情境仍能傳完。模擬不證明實機原因。重測仍須先取得同意。
+
+### 2026-12-23 10:05 Mac → Windows 第三塊仍在寫入時心跳逾時
+
+本機摘要 `logs/finder-file-20261223-100548-ALgMkk`。Windows 取檔要求驗證成功，共 19 塊，前兩塊累計完成 16,777,216 bytes。第 3 塊第 24/33 片時，已計入 22,805,591 bytes，另有一筆 262,144 bytes 的完整 USB 框回呼（rc=0，7 ms），合計排入的檔案資料為 23,067,695 bytes。Monitor 先做心跳檢查，因此該回呼未計入 completedBytes。Pipe 4 接收間隔 10,056 ms，Pipe 3 等待寫入回呼 9,191 ms，receiveGap 觸發，未見 finalWrite，trial status 1。原廠恢復至 loginAndHeartbeat。
+
+三段 blockMs 合計 9,906 ms，逐框原廠程序檢查 blockGuardMs 合計 5,683 ms（57.4%），各段已計入的最大 USB 資料框回呼延遲均為 7 ms。使用者回報 Windows 仍顯示約 16 MB，F1 可正常切換。已能排除 Mac 端資料寫入固定停在 16 MiB。無法據此判定 Windows 實際落盤量或心跳中斷的起因。
+
+
+### 2026-12-23 Mac → Windows 單檔逐框程序檢查
+
+Finder 及本機選檔流程使用 FileFrameGuard.check。在清單、確認回覆、每個資料片段與完成框寫入前，用 sysctl 的 KERN_PROC_ALL 重新取得程序表。仍逐次完整比對 U3MacKMLink、U3MacKMLinkShell、GoBridgeDemonU3，忽略大小寫。不快取「未執行」的判斷，不讀命令列或記錄程序表。若有原廠程序、查詢失敗、長度異常、程序名缺少終止字元，或清單未含自身，停止傳送。其他模式、前後及週期性檢查仍沿用 vendorGuard。管道檢查和 10 秒心跳、寫入逾時維持原樣。
+
+離線使用 `./build.sh`、`zsh -f image-trial.zsh --simulate-selected-file` 和 `zsh -f image-trial.zsh --simulate-finder-file`。模擬對端逐次核對送出前的檢查數，並在清單、確認、資料首片、16 MiB 後第三塊首片及完成框前插入原廠程序，要求該框不得送出。保留資料停頓、心跳中斷、短寫和恢復測例。
+
+隔離量測僅比較每次建立子程序與程式內檢查的額外成本。以同一 Swift 測試執行檔、同一份 1,024 筆合成程序資料和相同匹配函式，各暖身一次，再交錯執行三輪，每輪 33 次。Foundation Process 啟動子程序並等待結束分別為 2,200、2,200、2,205 ms，程式內呼叫為 15、16、16 ms。此量測沒有執行實際的 pgrep 或查詢核心程序表，不能視為 USB 傳輸提速比例。下次經同意實測後，比對 blockGuardMs、blockMs、completedBytes 與心跳間隔。
+
+### 2026-12-23 10:21 Mac → Windows 改用程序表後實測
+
+本機摘要 `logs/finder-file-20261223-102117-tZQM8e`。使用者回報 Windows 顯示約 56 MB，對應 Mac 已寫完 7 個 8 MiB 區塊。第 8/19 塊第 19/33 片停止，completedBytes=63,438,111（約 60.50 MiB），另有一筆完整回呼尚未計入。沒有 finalWrite，trial status 1，原廠恢復至 loginAndHeartbeat。使用者隨後確認 F1 能正常切換。Windows 副本未完成。
+
+與 10:05 同一腳本前兩塊共 66 框相比，逐框程序檢查累計由 4,152 ms 降至 31 ms，兩塊耗時合計由 7,246 ms 降至 2,569 ms。兩輪從 blockStart 到 stop 的取樣中，atMs 減 beatInGapMs 各自固定為 29,140 和 54,356，代表資料寫入持續時都沒有新的接收心跳回呼。新版 Pipe 4 間隔 10,013 ms、Pipe 3 等待 9,040 ms，仍因 receiveGap 停止。可排除 Mac 在固定 16 MiB 停住，仍不確定是哪一端延遲心跳。可離線模擬在區塊邊界暫停提交新資料，同時維持心跳輪詢和原逾時保護。
+
+
+### 2026-12-23 Mac → Windows 單檔區塊間心跳等待
+
+只在 Finder 或選檔傳送的非末塊收到完整成功回呼後，暫緩下一塊資料。一般最短 100 ms，之後若 Pipe 4 有新接收、Pipe 3 有新寫入回呼，兩者時間都晚於本次邊界就繼續。若未收齊，第一個空檔最多等到 500 ms 後的第一輪輪詢。後續空檔若仍在等本塊結束前提交的心跳，通常滿 100 ms 就繼續，雙向警告且寫入已等滿 2 秒時可縮到 20 ms，詳見「完成框計時與延遲恢復」。未符合前述條件時沿用 500 ms 上限。實際提交還有排程和每框檢查時間。這是試驗參數，沒有改動檔案格式和大小。單塊與最後一塊不加等待。
+
+等待時不 sleep、不發額外心跳，仍處理 Windows 取消、原廠程序檢查與正常 USB 輪詢。等待不刷新心跳計時，不把檔案寫入當作心跳。保留每框 frameGuard、管道狀態與 10 秒心跳及單次寫入逾時。新增 `Selected file gap`，記錄剛結束的塊號、等待毫秒、rx 和 tx 是否在本次間隔有新回呼；不記錄來源或資料內容。
+
+離線以 150,994,947 bytes 的 19 塊合成檔模擬連續送資料會暫停心跳，空出 80 ms 後對端可再次處理心跳。未停送時完成 7 塊後 receiveGap。初版停送測試的 18 次間隔各 100 ms，收送雙向均有新回呼，完整接收後逐位元組相符。這是對一項假設的驗證，尚不能確定真實 Windows 或橋接裝置是否有相同行為。
+
+初版模擬心跳持續停頓時，5 次間隔各等到 500 ms，原 10 秒保護仍中止。對端在第一個間隔取消時不再送出下一塊。回歸過程發現 400 ms 模擬回呼恰與心跳逾時同期，舊斷言預期取消未完成操作而失敗。現在同時測已到回呼不重複取消，以及相差 20 ms 仍有待處理寫入時確實取消。另核對過期、單向回呼不能當作雙向進度。實機需另行確認。
+
+### 2026-12-23 12:31 Mac → Windows 區塊間等待實測
+
+本機摘要 `logs/finder-file-20261223-123152-dgpY5a`。取檔要求通過，共 21 塊，與 10:21 的 19 塊不同。完成前五塊（40 MiB），各次停送 500、502、518、501、502 ms，合計 2,523 ms，全部 rx=false、tx=false。第 6 塊第 24/33 片時已確認 47,971,415 bytes，尚有一筆完整 USB 資料寫入回呼未計入。收心跳間隔 10,005 ms，寫心跳等待 9,228 ms，receiveGap 觸發，無 finalWrite，trial status 1。原廠恢復至 loginAndHeartbeat，使用者回報 Windows 顯示約 40 MB、F1 正常。這次的停送未使任何一向心跳恢復，無法由兩個不同大小的檔案推斷速度差異或確認是哪一端阻塞。未重試或變更逾時。
+
+
+### 2026-12-23 大檔期間的原廠心跳判斷（離線分析）
+
+依據本機 Mac 原廠 x86_64 OTiTransfer，SHA-256 `d5494345c28af218b8bce51a4dfd84e9eaa3fd305ce1eba82a525ccf61c3fd8f`，與 [Bridge 研究](../README.md) 版本相符。使用 otool -ov 核對欄位、-tvV 核對控制流程、-s __TEXT __const 核對小端浮點常數。沒有執行原廠程式或查詢實機。專案中未找到 SmartData.exe 或名稱含 transfer 的 Windows DLL，不能把 Mac 行為歸給 Windows。
+
+| 原廠位置 | 讀到的行為 |
+|---|---|
+| openDev 0x468B、0x474E、0x4768 | 非同步事件、心跳送出、資料送出各有執行緒。心跳寫入條件鎖位於 0x400C8，資料寫入使用 0x400D0。 |
+| 0x4DCB–0x4E16、0x4E90–0x4EDB | 成功的心跳寫入更新 0x68（最後傳送時間），成功的心跳讀取更新 0x58（最後接收時間）。 |
+| Pipe 1 0x5E8E → 0x3B87 → writeDataDone 0x5084–0x5160 | 錯誤狀態跳過時間更新。狀態為 0 時先後把目前日期寫到 0x68、0x58。即使是短寫也會走時間更新，只有足長 0x40000 才移出待送佇列。這不代表 Windows 已寫入硬碟。 |
+| Pipe 2 0x55D2–0x5613、0x5203–0x5291 | 成功讀滿 0x40000 後進入 processRecvDataPacket，在資料解析前更新上述兩個時間。 |
+| sendAliveMsgThread 0x5A63–0x5B01、0x5B44–0x5BE7 | 遠端裝置在線且未暫停時，以 0x68 判斷。最近活動未滿 0.4 秒時跳過該次送出並等待約 0.2 秒再檢查；到期僅表示可繼續檢查管道和條件鎖。持續資料回呼可能讓獨立心跳延後。 |
+| 0x479B–0x47C1、checkRemoteApp 0x5748–0x57C5 | 每秒檢查，遠端程式旗標已開且距 0x58 超過 2 秒才進入離線分支。常數 0xA2B8、0xA2C8、0xA2D0 分別為 1.0、2.0、0.4 秒。原廠 2 秒衡量的不是純心跳間隔。 |
+
+NativeKM 的 BridgeWire.HeartbeatTiming 依上次心跳提交選擇下一次 400 ms 時機，Monitor 的 tx 未完成時不會重複提交。HeartbeatWatch 單獨依 Pipe 4 接收和 Pipe 3 未完成寫入計時。SampleFileLink 的 Pipe 1 寫入不會刷新這些計時。原廠行為只作比較，沒有把本機資料回呼當作對端存活證據。
+
+#### 既有紀錄交叉比對
+
+從 logs/finder-file-20261223-* 解析，第一塊開始時間取首筆 blockStart 的 atMs − blockMs，心跳送出時間取 atMs − beatPendingMs，另與退出時 Pipe 3 的 pendingSince 核對。下列都是 Mac 端相對毫秒，精度受取整影響。Windows 顯示值是使用者回報。
+
+| 測試 | Windows 約 MB | 首塊開始前最後收心跳距離 | 未完成的心跳於首塊開始後提交 | 首塊完成時已等 | 停止時距最近計入的資料回呼 |
+|---|---:|---:|---:|---:|---:|
+| 10:05 | 16 | 150 | 715 | 2,925 | 101 |
+| 10:21 | 56 | 217 | 756 | 522 | 36 |
+| 12:31 | 40 | 189 | 588 | 640 | 35 |
+
+09:50 缺逐塊記錄，不納入此比較。三次都在第一塊完成前有心跳寫入懸置，後續資料回呼仍成功。12:31 Pipe 4 最後一次心跳在 22,092 ms，首塊開始 22,281 ms，Pipe 3 的第 51 次寫入從 22,869 ms 等到清理，首塊完成 23,509 ms。5 個空檔都未觀察到新的雙向心跳。若全程都沒有新接收心跳，從首塊開始到 10 秒保護只剩約 9,811 ms，而 21 塊需要 20 次間隔，單計每次 500 ms 就達 10 秒。這個條件下必然無法傳完，延長間隔也不能解決。未證實 Windows 或橋接晶片延遲心跳的根因。
+
+本次分析建議先離線評估只調整 Pipe 3 新心跳的提交時機，分開記錄資料進度與真實心跳，並保留原有 10 秒硬上限。只改提交時機不能保證 Pipe 4 恢復。不得用資料寫入回呼延後逾時。任何實機仍須逐次確認。
+
+### 2026-12-23 大檔資料活動與心跳排程模擬
+
+`./build.sh` 的 selectedFileTests 以同一份 150,994,947 bytes 合成檔跑 fileActivityTests。此階段只模擬，後續整合見下節。模擬沿用原本的逐框檢查、100–500 ms 區塊間隔和 HeartbeatWatch。假設資料寫入尚未完成時提交 Pipe 3 會使兩條心跳管道持續無回呼，且平常需要至少 80 ms 空檔才處理心跳。此假設尚無硬體證據。
+
+| 模擬條件 | 結果 | 最長停送 |
+|---|---|---:|
+| 原排程 | 心跳與資料重疊，5 次停送後 receiveGap | 500 ms |
+| 最近成功寫入未滿 400 ms 就延後，每 200 ms 重查 | 19 塊逐 byte 相符，18 次停送，598 次逐框檢查 | 500 ms |
+| 同上，每 20 ms 重查 | 同樣完整，每次在最後資料回呼後 400 ms 提交心跳 | 420 ms |
+| 永遠無回呼，兩種重查週期 | 均在接收間隔首次達 10 秒的輪詢停止，未送完成訊息 | 500 ms |
+| 20 ms 重查，第一個空檔取消 | 只送一塊，未送完成訊息 | 未開始第二塊 |
+
+初版只從第一筆檔案內容回呼開始計時，第一框提交時就遇到心跳重疊。納入 Pipe 1 通知和確認的成功寫入後才得到上表。模擬只比較正向檔案送出期間的排程，不刷新接收或在途心跳的逾時計時。20 ms 是本次輪詢步長，420 ms 不能當作實機保證。若回呼因其他原因消失，調整送出時機仍可能無效。
+
+### 2026-12-23 Mac → Windows 多區塊傳檔的 20 ms 心跳重查
+
+Finder 與本機選檔共用 SampleFileLink。只有檔案超過一個 8 MiB 區塊才啟用。清單、確認與資料框的 Pipe 1 寫入通過完整回呼檢查後，記下最後活動時間。Pipe 3 新心跳到期時，若上一筆活動未滿 400 ms，或仍有檔案框等待回呼，暫緩這次心跳，20 ms 後的第一輪輪詢再檢查。沒有另加 sleep，也不取消已提交的心跳。完成框成功後回到一般排程。
+
+慢速寫入測例發現，上一筆成功回呼已過 400 ms 時，下一框有可能仍在寫入。因此也要檢查在途框。只延後新心跳，繼續處理 Pipe 4、取消及每框安全檢查。HeartbeatWatch 的接收與在途心跳寫入仍各自以 10 秒為限，資料寫入另有原本的 10 秒保護。該版非末塊停送為 100–500 ms。若對端完全不回心跳，資料持續成功也必須停止。
+
+fileActivityTests 的 20 ms 案例直接使用正式排程，原排程與 200 ms 只作離線對照。fileProgressTests 保留原排程的故障案例，另以新版驗證資料完成回呼和接收逾時同時到達、資料還在寫入、短寫、中斷與恢復。實機前須另確認，Windows 進度和 F1 需由使用者確認。
+
+### 2026-12-23 13:06 實測後的心跳與速度分析
+
+使用者回報 Windows 約 40 MB、F1 正常。logs/finder-file-20261223-130608-rQIvGC 中 trial status 1，原廠接手 USB 後 90 秒未確認登入與心跳（exit 13）。這項檢查不能替代使用者的 F1 測試。以下時間均取同一輪的 Mac 相對時鐘，跨輪僅比相對差值。
+
+- 最近一次 Pipe 4 回呼在 46,891 ms，第 218 次讀取在 46,892 ms 已提交。Pipe 3 上一次完成在 46,996 ms。第一塊從約 47,079 ms 備料，48,318 ms 完成。第 112 次心跳寫入提交在 48,739 ms，已在第一塊結束後 421 ms，仍未完成。Pipe 4 無新回呼已持續 1,848 ms，這段沉默早於此次寫入。上輪 12:31 的第 51 次心跳則在第一塊結束前 640 ms 提交。兩次的五個空檔全為 rx=false tx=false，不能只用首次心跳撞上資料框解釋。
+- 56,917 ms 觸發 receiveGap（10,026 ms），Pipe 3 等待 8,178 ms，Pipe 1 第六塊第 23 片仍有成功回呼。兩次 Pipe 3 GetPipeStatus 回傳 0，不能證明對端讀取。USBTransport 的四條管道共用非同步事件來源，資料持續回呼，整個 Mac 輪詢卡死的解釋不合紀錄。管道個別排隊仍可能發生。
+- 反向成功紀錄 logs/reverse-file-20261222-174341-vPnzSM 結束時，最近一次心跳接收已過 7,103 ms，心跳寫入等待 6,245 ms，資料仍收到完成訊息。正向小檔 logs/finder-file-20261221-164006-uDplJ7 的 finalWrite 之後才見 Pipe 3、4 恢復，接收最長空檔 4,195 ms。雙向都可能在傳檔期間無心跳。較符合資料傳輸期間暫停處理獨立心跳的假設，未能區分 Windows 排程、橋接晶片或主機個別管道。心跳收發各自運作，不可假設逐筆應答。
+
+#### 速度與 10 秒保護的關係
+
+正向 5 塊共 40 MiB，第一塊備料到第五塊完成共 8.396 秒（4.76 MiB/s）。其中 4 次停送共 2.010 秒，5 塊 blockMs 共 6.384 秒（排除停送約 6.27 MiB/s），差 2 ms 為取整和輪詢。165 框的 blockGuardMs 合計 68 ms，各塊 maxFrameMs 均為 7 ms，maxPrepareMs 為 40–55 ms。12:31 同口徑 4.77 MiB/s，10:21 未加空檔時 56 MiB / 9.036 秒約 6.20 MiB/s。均為 Mac 端進度。
+
+反向在 postLogin 55,017 ms 後才送出請求，62,308 ms 已完成 6 塊。只計前 5 個整塊（每塊 33,547,136 bytes），以整段 7.291 秒估算，至少 21.9 MiB/s。這是歷史接收速度下界，未確認兩次原檔相同，未計人工作業或後續 Finder 貼上時間。
+
+若本次持續沒有新心跳，首塊開始時只剩約 9.812 秒。21 塊需要 20 次空檔，按該次實測每次收不到心跳等待 500 ms 的規則，光空檔就要 10 秒。即使加快備料，單獨改比對也無法在這種情況下完成。應分別離線驗證全量比對加速與區塊等待策略，維持每框檢查及獨立逾時。
+
+#### 隔離量測（未改正式程式）
+
+在暫存副本沿用 Continuous/build.sh 的 Swift 編譯選項（未加 -O），以 16 MiB 合成快照重複送出首個 8 MiB 區塊的 33 框至 OperationSlot 初始化為止。用單調時鐘分段量 TextFileOffer.next、SelectedPacket 驗證與複製，另計驗證內的內容比對。未執行 USB、程序查詢或真實剪貼簿。第一輪合成路徑被 O_NOFOLLOW_ANY 拒收，改用實體暫存路徑，未改驗證。
+
+A 為現行 p.dropFirst(...).elementsEqual(expected)，B 先核對扣除標頭後的長度，再用兩個 withUnsafeBytes 範圍內的 memcmp 比完整內容。各暖身一次後按 BAABBA 交錯。A 三輪比對耗時 3,725,093、5,691,965、3,509,783 µs，占該輪組框、驗證及複製合計的 96.0%、97.7%、96.3%。B 三輪為 1,453、382、608 µs。首片與後續片均檢查相同資料、首中末位置單 byte 差異、長短各一 byte。執行期間耗時波動大，比例只用於定位熱點，不可換算實機加速倍數。未套用 B，未修改實機排程或逾時。下次實測須另確認。
+
+### 2026-12-23 正向單檔完整比對加速與停送評估
+
+SelectedPacket 現在先確認內容非空且長度與快照範圍完全相符，再於兩個 withUnsafeBytes 作用域中使用 memcmp 比對全部內容。每塊首片先驗證 17 bytes 標頭再比較後續內容，其餘片從第一個 byte 開始。沒有改動快照重讀、框頭尾、序號、逐框原廠程序檢查、20 ms 心跳重查、10 秒保護或正式的 100–500 ms 間隔。selectedFileTests 新增首片與後續片的空內容、1 byte、257 bytes、滿框、長短差一及首中末單 byte 變動測試。
+
+#### 僅在暫存副本試算停送
+
+使用同一 164 MiB 合成快照（21 塊、677 資料框），沿用 SamplePeer、monitor 和正式比對。模擬每筆資料寫入及完成框耗時 7、10 或 13 ms，空檔每 20 ms 輪詢。這些是假設的每框總耗時，與下方本機計時分開。下表假設心跳從第一框停到完成框之後才恢復，列出第一框開始到完成框回呼的模擬秒數。失敗時列出逾時前完成的區塊數。
+
+| 停送上限 | 7 ms | 10 ms | 13 ms |
+|---|---:|---:|---:|
+| 整合前 500 ms | 13 塊 | 12 塊 | 10 塊 |
+| 200 ms | 8.746 | 18 塊 | 15 塊 |
+| 100 ms | 6.746 | 8.780 | 18 塊 |
+| 每 8 塊留 500 ms，其他 100 ms | 7.546 | 9.580 後仍逾時 | 16 塊 |
+| 前一筆心跳仍在等待才縮至 100 ms | 7.146 | 9.180 | 17 塊 |
+
+固定 100 或 200 ms 比心跳排程需要的 400 ms 短，模擬傳輸期間沒有送出新心跳。最後一列保留首次 500 ms 機會，僅當 Pipe 3 在本塊結束前就已提交且仍未完成時，將當次等待縮至 100 ms。若模擬對端在空閒 80 ms 後可處理心跳，每框 10 ms 時該方案與整合前方式同為 15.180 秒，20 個間隔都送出心跳。若永久無回呼，兩者都按原 10 秒保護中止，即使已送出完成框也不能判定成功。第一個間隔取消時都未送第二塊。完成的各輪均核對完整內容及 680 次逐框檢查。當時僅試算，後續整合見下節。
+
+#### 同機組框與驗證計時
+
+所有回歸結束後，沿用前述 16 MiB 快照、首個 8 MiB 區塊 33 框、相同編譯選項及暖身後 BAABBA 交錯順序，在同一隔離執行檔比較 A 原寫法與 B 正式 matchesPayload。組框、驗證與複製時間合計，A 三輪 952,218、936,892、946,756 µs，B 三輪 43,262、45,197、43,489 µs。中位數由 946.756 降到 43.489 ms。未含 USB、逐框程序查詢、區塊等待或 Windows 落盤，不能推論端到端倍數。Continuous 和 FileClipboard 的 build.sh、Finder 與選檔兩個離線入口皆 exit 0。
+
+### 2026-12-23 正向傳檔整合區塊間等待調整
+
+當時的 SampleFileLink.step 保留第一塊後的 100–500 ms 空檔。第二塊起，若 Monitor 仍回報一筆未完成的 Pipe 3 寫入，且提交時間嚴格早於本次空檔起點，滿 100 ms 的第一輪輪詢就可接續。當次空檔才送出的心跳不適用。每輪重新判斷，沒有永久切換。若回呼已到，仍須符合原先的雙向新回呼條件或等到 500 ms。每次送框前仍執行程序、管道和內容檢查。沒有更動 20 ms 心跳重查、Pipe 4 接收或 Pipe 3 在途寫入的 10 秒保護。單塊和最後一塊不增加空檔。
+
+pendingBeatTests 使用 164 MiB 合成快照，21 塊、677 個資料框，每個資料框和完成框模擬 10 ms。以舊版 SampleFileLink 隔離重跑，心跳等到完成才恢復的案例在第 11 次 500 ms 空檔後觸發 receiveGap。新版四個情境如下。
+
+- 完成後恢復。在第一塊的最後資料回呼後 400 ms 送出第一筆傳輸期間的心跳，第一個空檔共 500 ms，後 19 次各 100 ms，累計 2,400 ms。包含清單、確認與完成框共 680 次逐框檢查，內容逐 byte 相符。
+- 永久沒有回呼。即使完成框已送完，接收間隔達 10,000 ms 時仍以 receiveGap 中止，未把本機寫入當成遠端確認。
+- 第三個空檔恢復。前三次為 500、100、100 ms，後 17 次各 420 ms，傳輸期間共送出 18 次心跳。
+- 第二個空檔的第 40 ms 收到取消。只送完兩塊，68 次逐框檢查，未送第三塊或完成框。
+
+另用隔離副本模擬每 200 ms 持續收到 Pipe 4 回呼、僅 Pipe 3 沒有寫入回呼。寫入等待 10,010 ms 時觸發 writeTimeout，距最近一次接收僅 140 ms。當時只在隔離副本測試，後續已納入 writeStalled。
+
+以上為模擬時鐘。實機可用 Selected file gap 的 waitMs、rx、tx 配合前一筆 blockComplete 的 beatPendingMs 核對。Windows 貼上結果及 F1 需由使用者確認。
+
+### 2026-12-23 13:29 實測與後續尾框、週期檢查優化
+
+logs/finder-file-20261223-132959-yDS8nF 中使用者回報 Windows 約 136 MB、F1 正常。Mac 完成 17 塊共 136 MiB，在第 18/21 塊第 32 片停止，completedBytes=150731543，receiveGapMs=10009，trial status 1。第一個空檔只有心跳寫入完成，第二個空檔後持續等待，17 次間隔合計 2,561 ms。前 17 塊 blockMs 合計 6,713 ms，內含每框程序檢查合計 714 ms。週期程序檢查每次 64–65 ms。原廠接手後觀察到 loginAndHeartbeat。
+
+- 每個 8 MiB 整塊需 33 框，最後一框的有效載荷 1,297 bytes，須補 260,807 個零。BridgeWire.Fragment.encoded 改用整批建立的零陣列，滿框不補。共享編碼器的 9 種長度（1、9、17、34、1297、10240、131052、262103、262104）逐 byte 比對新舊輸出相符。Bridge/main.swift 另驗證尾片還原、補零與首尾一致。
+- 只在正向單檔既有的非末塊空檔開始後 0–30 ms，若下一次週期檢查在 500 ms 內到期，Monitor 可提前執行。既定期限到了仍立即檢查，下一次期限仍從檢查完成起算 1 秒。成本是部分檢查更頻繁。保留獨立逐框程序、管道、快照內容驗證及 10 秒收發逾時。沒有改動停送時間或心跳排程。
+
+離線分開量測兩項成本，不將兩者相加預測實機時間。
+
+1. 使用相同 swiftc -whole-module-optimization 設定與預先備好的 33 框，僅計 encoded()，每輪重新解析並核對資料。舊、新、新、舊各跑 6 次，排除每組首次後每版各 10 筆。整塊編碼中位數從 29.634 降到 0.526 ms，單獨尾框從 29.305 降到 0.204 ms。未含讀檔、每框檢查與 USB。
+2. periodicGapTests 模擬 164 MiB、每框 9 ms、每次週期檢查 64 ms。首筆傳輸期心跳寫入成功，之後等完成框才恢復心跳。以相同新版編碼器比較前後 Monitor，從首框提交到完成框回呼由 9,358 降至 8,946 ms。舊版 9 次週期檢查有 4 次落在空檔，新版 11 次全在空檔。680 次逐框檢查及內容比對通過。第一個空檔若偵測到原廠程序，第二塊不送。模擬假設無法保證實機在 10 秒內完成。
+
+Bridge 線路格式測試、Continuous、Heartbeat、Session、TextClipboard、ImageClipboard、FileClipboard 的離線建置測試與 Finder、選檔模擬均 exit 0。該版實測結果見下一節。
+
+### 2026-12-23 13:43 實測與正向單檔結果
+
+舊版 logs/finder-file-20261223-134310-FGyC1s 顯示，Mac 寫完 21 塊共 171,682,064 bytes 並收到完成框的完整回呼。隨後 receiveGapMs=10007，trial status 1，原廠接手至 loginAndHeartbeat。使用者確認 Windows 檔案大小相符、貼上沒有錯誤訊息、F1 正常。未逐 byte 比對真實檔案。此次改動不追溯修改舊紀錄。
+
+Finder 與選檔模式進入監測後，結束時會印一行 Selected file result。應分開解讀下列欄位。
+
+| 欄位 | 依據 |
+|---|---|
+| macWrite | 所有資料框的完成長度與快照大小一致，且完成框已通過完整寫入檢查才是 complete。只排隊、只收到最後一塊、完成框短寫或尚未驗證回呼都為 incomplete。 |
+| completedBytes | 已通過回呼檢查的 Mac 資料位元組數，不含標頭與完成框。等於檔案大小仍需檢查 macWrite。 |
+| windowsPaste | 固定 unverified。Mac 無法單憑本機回呼確認遠端貼上。 |
+| heartbeat | observationEnded 為正常結束觀察，observationInterrupted 為其他原因中止，receiveGap 及 writeTimeout 分別表示心跳接收或寫入逾時。兩者同時超時沿用接收優先判斷。 |
+
+只有 macWrite=complete 後發生上述心跳逾時，NativeKM 才回傳專用的非零狀態 20。未完成時的逾時、短寫、取消和其他錯誤仍照原本方式處理。trial status 0 也不代表 Windows 已收到。原廠接手仍由外層腳本分開檢查，失敗時可能另有退出碼。先核對目的端副本，避免直接重傳或覆寫。
+
+離線回歸使用 164 MiB 合成檔，測試完成後心跳恢復、接收逾時、僅寫入逾時及取消。另測完成框短寫與中途逾時，均不可回報本機完成。隔離副本以 171,682,064 bytes 合成檔重現先 finalWrite 後 receiveGap 的順序，透過原有 CLI 和 image-trial.zsh 的模擬入口核對 trial status 20。未改動逐框守衛、心跳計時、10 秒期限或原廠恢復程序。
+
+### 2026-12-23 心跳停滯的跨次比對（離線）
+
+依使用者選擇，本輪未重傳。只對照既有紀錄、Mac 端程式碼及原廠 Mac 二進位檔。下列為各輪 Mac 單調時鐘的相對毫秒，皆以該輪最後一次 Pipe 4 接收回呼為 0。日期為 12 月 23 日，檔名取 logs/finder-file-20261223- 下列時分秒開頭的檔案。
+
+| 時分秒 | Pipe 4 再提交 | 最後 Pipe 2 回呼 | 最後 Pipe 3 成功 | 未完成 Pipe 3 提交 | 接收逾時 |
+|---|---:|---:|---:|---:|---:|
+| 095059 | 0 | 97 | 414 | 998 | 10091 |
+| 100548 | 0 | 33 | 343 | 865 | 10056 |
+| 102117 | 0 | 177 | 537 | 973 | 10013 |
+| 123152 | 0 | 122 | 326 | 777 | 10005 |
+| 130608 | 1 | 123 | 105 | 1848 | 10026 |
+| 132959 | 1 | 185 | 1077 | 2008 | 10009 |
+| 134310 | 1 | 109 | 923 | 1803 | 10007 |
+
+取 Monitor.swift 中 Activity 的最後一行 at 減 beatInGapMs 得基準，減 beatOutGapMs 得送出回呼。因每輪 inboundGapMs 皆小於 beatInGapMs，最後 inbound 為 Pipe 2，故用 at 減 inboundGapMs 還原。提交時間取 Trace 的 pendingSince，對照 warning pipe=4 的 at 減 silenceMs 及 Heartbeat timeout。取整可能差 1 ms。pendingSince 是呼叫非同步 API 的開始時間，無法反推 USB 匯流排交易時間。
+
+七次均在 0–1 ms 內重新要求接收心跳，之後仍有其他管道回呼，直到清理時這筆讀取仍在等待。最後 Pipe 2 回呼之後有六次又完成一次 Pipe 3 寫入，13:06 那次沒有。隨後的 Pipe 3 寫入在最後 Pipe 2 回呼後 655–1,823 ms 提交，均未完成。這削弱「Mac 忘記再掛讀取」「整個事件迴圈凍結」「送出時剛好碰到第一塊是唯一原因」的解釋。沒有證據可從回呼數推斷硬體緩衝深度。OTiTransfer 的 _witeAliveMsgCounter（0x400e8）在 0x4D8A、0x5B6B 附近與 9 比較，兩處分支都只是略過 NSLog，無法解釋此處的停止。
+
+#### 傳完之後還剩多少觀察時間
+
+13:43 最後一次心跳接收在 16,942 ms，下一筆讀取在 16,943 ms 提交。最後一筆資料讀取回呼為 17,051 ms，第 10 筆 Pipe 2 讀取從 17,054 ms 等到清理。第一個空檔的心跳寫入在 17,865 ms 完成，第二筆從 18,745 ms 等到清理。第 21 塊完成事件為 26,713 ms，接收硬期限為 26,942 ms，只剩 229 ms。完成框成功回呼在此事件之後，舊版 finalWrite 沒有獨立時間戳，不能把 229 ms 當作完成框後的精確餘裕。26,949 ms 首次檢出逾時，寫入只等了 8,204 ms。stalled=both 表示兩端都達警告門檻，真正觸發 10 秒保護的是接收端。
+
+兩次 12 月 21 日成功小檔的 finalWrite 都早於 Pipe 4 恢復。以同一輪最後一筆 Pipe 2 重新提交為參考點，避免混用圖片計時起點或推算精確的完成框時間。
+
+| 既有紀錄 | Pipe 2 再提交 | Pipe 4 恢復 | 相差 |
+|---|---:|---:|---:|
+| sample-file-20261221-151604-bm8O93 | 21884 | 23563 | 1679 |
+| finder-file-20261221-164006-uDplJ7 | 29033 | 30338 | 1305 |
+| mac-screenshot-20261221-104203-l9D4El | 3222 | 4809 | 1587 |
+
+額外對照兩次成功小檔。依 SampleFileLink 正常完成後至少觀察 5 秒的條件，以 Final elapsedMs 減 5,000 估算完成框最晚時間，Pipe 4 恢復比它分別晚約 1,698 和 1,337 ms。此估算以舊版也沿用該條件為前提，僅作對照。兩次小檔的 Pipe 2 都有 10 筆完成，大檔七輪皆 9 筆。無從判定多的一筆是什麼，不能將其當成遠端確認。
+
+因此即使 Windows 已貼上，Mac 也可能在對端恢復獨立心跳前就用完 10 秒。較符合傳檔期間及收尾階段心跳被延後，但無法定位在 Windows 程式、橋接裝置或主機個別管道。此 checkout 搜尋 SmartData.exe、*transfer*.dll、*.pcap、*.pcapng、*.etl 均無符合檔案。此次沒有 Windows 端或匯流排時間線可核對，也不能宣稱固定需要多少恢復時間。
+
+當時 afterFinish 在完成後即可處理心跳，permanent 則一直不恢復，兩者不能代表所有情況。後續補上中間情境與時間診斷，詳見下節。保留每框檢查與獨立的 10 秒上限。實機須另行確認。
+
+### 2026-12-23 完成框計時與延遲恢復
+
+Mac → Windows 多區塊傳檔保留第一個空檔。第二塊以後，只有在本塊結束時已有一筆 Pipe 3 心跳寫入等待至少 2 秒，且輪詢判斷時該筆仍未完成、收發兩向都在警告狀態，才把等待門檻從 100 ms 縮至 20 ms。每次重新判斷，單向警告不夠。20 ms 是門檻，週期程序檢查與實際輪詢可能使空檔更長。每框守衛、取消優先順序、原本的心跳提交時機與獨立 10 秒保護不變。
+
+Finder 與本機選檔的完成框提交後，監測結束時另印一行 Selected file timing。以 Monitor 的單調時鐘為起點，毫秒取整。記錄的是本機回呼時間，不能代表 Windows 落盤。none 表示沒有可用的已驗證時間，包含逾時當下未被接受的回呼。未記錄檔名、路徑或資料內容。
+
+| 欄位 | 意義 |
+|---|---|
+| lastDataMs、finishSubmitMs、finishCallbackMs | 最後資料框成功回呼、完成框開始提交、完成框成功回呼 |
+| finishWriteMs | 完成框從提交到回呼的毫秒差 |
+| rxRemainingMs | 完成框成功回呼當時，距上次收到心跳的 10 秒接收期限還剩多久。只供診斷，不改時鐘 |
+| lastPipe2Ms | 觀察結束前最後一次通過檢查的資料讀取回呼，可晚於完成框 |
+| firstRxMs、firstTxMs | 完成框成功回呼之後第一筆通過檢查的心跳接收、寫入回呼，按原始時間嚴格比較 |
+| rxAfterFinishMs、txAfterFinishMs | 上述兩筆回呼距完成框回呼的時間。單向恢復不代表另一方向也已恢復 |
+
+delayedRecoveryTests 使用同一 164 MiB、21 塊合成快照，假設每框 10 ms、每次空檔輪詢 20 ms，心跳寫入比接收早 200 ms 恢復。以修改前的 SampleFileLink 與 Monitor 隔離對照，從首框提交至完成框回呼為 9,180 ms，延遲 1,300 或 1,700 ms 都觸發接收逾時。新版為 7,980 ms，第一個空檔 500 ms、接著四次各 100 ms、最後十五次各 20 ms。各輪均比對全部內容並核對 680 次逐框檢查。模擬完成框寫入花 10 ms，回呼時接收保護剩 1,620 ms。
+
+| 恢復接收延遲 | 恢復寫入延遲 | 新版結果 |
+|---:|---:|---|
+| 1,300 ms | 1,100 ms | 正常結束觀察 |
+| 1,600 ms | 1,400 ms | 正常結束觀察 |
+| 1,620 ms | 1,420 ms | 正好達 10 秒，依原規則 receiveGap |
+| 1,700 ms | 1,500 ms | 達期限時仍未收到，receiveGap |
+
+另測第一個縮短空檔在 20 ms 收到取消，不送第七塊。含 64 ms 週期檢查、每框 9 ms 的另一組模擬由上版 8,946 ms 變為 8,266 ms。原廠程序檢查在空檔拒絕時仍立即中止。以上僅為特定時序的離線結果，無法預測 Windows 恢復心跳所需時間。下次須另行確認才可實測。
+
+### 2026-12-23 Finder 單檔 changed 診斷
+
+14:11 的舊版紀錄先出現 Selected file confirmation pending，再出現 Stopped: changed。依 FinderCopy.capture 和 SelectedFile.copied 的執行順序，當次已經過前景與確認前檢查，尚未進入 USB 傳檔。可能在確認後發現剪貼簿版本不同，也可能是快照完成時檔案狀態或剪貼簿檢查失敗。舊紀錄沒有細項，不能追溯判定是哪一項。
+
+新版由 SelectionChange 輸出 Stopped: changed reason=固定代碼，沿用原檢查順序，第一個不符即退出。代碼指出發現變化的檢查點，不能據此推定是哪個程式造成。不輸出檔名、路徑、內容、剪貼簿版本、時間戳、檔案屬性值或系統錯誤文字。
+
+| 代碼 | 拒收原因 |
+|---|---|
+| clipboardAfterURL | 檔案網址解析後剪貼簿版本不同 |
+| finderNotFrontmost | 網址解析後 Finder 已不在最前方 |
+| clipboardBeforeConfirmation | 已開啟檔案，顯示確認視窗前剪貼簿版本不同 |
+| clipboardAfterConfirmation | 確認回傳後、讀取內容前剪貼簿版本不同 |
+| fileStatFailed | 建立快照後無法重新取得來源檔案狀態 |
+| fileLinkCount | 建立快照後來源硬連結數不為一 |
+| fileSize | 來源大小與建立快照前不符 |
+| fileModificationTime | 來源修改時間不同，含奈秒 |
+| fileStatusTime | 來源狀態變更時間不同，含奈秒 |
+| clipboardAfterSnapshot | 快照與檔案身分檢查通過後，剪貼簿版本不同 |
+
+初次等待複製的 source、確認取消和逾時、原生參照的 referenceIdentity 等仍走原有錯誤分類。離線用相同的合成複製流程分別在確認時改動模擬剪貼簿版本、增加暫存檔大小。隔離副本沿用 CLI 與模擬腳本，舊版兩次都只回報 changed，新版分別為 clipboardAfterConfirmation、fileSize，退出碼都為 1。固定測試另覆蓋前景切換、各階段版本變動、檔案狀態秒與奈秒、同時不符時的拒收順序及固定輸出。實機重試須另行確認。
+
+### 2026-12-23 14:33 大檔中途心跳恢復研究（僅離線）
+
+既有紀錄 logs/finder-file-20261223-143329-vcPs3S 顯示共 66 塊。第 22 塊完成時 184,549,376 bytes（176 MiB），使用者回報 Windows 顯示 176 MB、F1 可切換。第 23 塊第 16 片中止，Mac 已計入 188,480,919 bytes，receiveGapMs=10000、writeAgeMs=8254，trial status 1，原廠恢復 loginAndHeartbeat。沒有完成框。22 個完整區塊的 blockMs 中位數 336 ms，合計 7,413 ms。即使完全移除空檔，若每塊仍耗時約 336 ms，65 個整塊就需約 21.84 秒。因此只追求速度不足以解決這個案例。
+
+最後一次心跳接收為 20,495 ms，下一筆讀取 20,558 ms 提交，間隔 63 ms，與 20,485 ms 開始、耗時 73 ms 的週期檢查重疊。這輪並非先前七次的 0–1 ms，但讀取提交後仍等了約 9.94 秒。首個空檔只有寫入完成，下一筆寫入自 22,241 ms 等至退出。第 10、13、15、18 塊結束時接收空白分別為 5,119、6,262、7,036、8,226 ms。第 18 塊後才試，距硬期限只剩 1,774 ms。
+
+#### 隔離比較方法
+
+使用 Continuous/build.sh 的 Swift 來源清單，在暫存副本以 -O 編譯自訂模擬入口。這次沒有修改正式程式。沿用 Monitor、HeartbeatWatch、SampleFileLink、單一快照、逐框守衛呼叫及模擬對端。模擬對端逐框驗證片序、標頭與快照完整內容，避免在記憶體累積整檔。每 MiB 用該段序號低 8 位填滿。524 MiB 為 66 塊合成量，並非對原檔大小的量測。模擬時鐘每框 10 或 15 ms、空檔輪詢 20 ms、週期檢查 64 ms，允許第一筆心跳寫入完成。另測第一筆也無回應。沒有讀取真實剪貼簿或操作 USB。
+
+只在非末塊邊界判斷。從最後接收心跳或尚未完成的心跳寫入起算，任一等待達指定門檻時，暫停新增資料框，繼續輪詢、取消、程序檢查和兩個 10 秒逾時。若收發各有一筆晚於該邊界的成功回呼就提早恢復，否則到等待上限後的第一輪輪詢繼續。一次無效時不反覆延長，直到兩向都有新回呼才可再次嘗試。資料回呼不能刷新心跳。沒有重送、額外命令或取消在途心跳。
+
+第一批 15 組比較不同空閒門檻、單向卡住、對端取消及原廠重啟。第二批 32 組為 164、524 MiB 各跑四種對端模型與四種策略，另計完成框後的恢復等待。對端模型假設連續空閒達門檻時可重新處理心跳，寫入早於接收 200 ms，或只在完成框後恢復。這些是待驗假設。下表為第二批 524 MiB，數字是首框至完成框回呼的模擬秒數，均另通過完成後觀察。中止格為最後完成塊號。
+
+| 假設接收恢復條件 | 原排程 | 5 秒起等 | 6 秒起等 | 7 秒起等 |
+|---|---:|---:|---:|---:|
+| 空閒 1.7 秒，每框 10 ms | 22 塊中止 | 38.286 | 35.858 | 33.190 |
+| 空閒 2.1 秒，每框 10 ms | 22 塊中止 | 39.934 | 37.106 | 34.514 |
+| 空閒 2.1 秒，每框 15 ms | 15 塊中止 | 60.177 | 54.909 | 52.225 |
+| 只在完成後恢復，每框 10 ms | 22 塊中止 | 16 塊中止 | 16 塊中止 | 16 塊中止 |
+
+候選策略等待上限皆為 2.2 秒。6 秒門檻、空閒 1.7 秒的案例在第 12、26、40、54 塊後各恢復一次，完成 2,165 次逐框檢查。7 秒較快，留給慢框與排程延遲的餘裕較小。第一批 8 秒門檻在需要空閒 2.1 秒時逾時。只等 1 秒也未解決需要空閒 1.7 秒的案例。兩向僅有一向可恢復時，另一向仍獨立觸發逾時。等待時收到取消或偵測原廠重啟，皆沒有送下一塊。兩批合計 24 組正常結束、21 組觸發保護、2 組取消或原廠拒絕，不能解讀為實機成功率。
+
+重要反例是 164 MiB、每框 10 ms、只有完成後才恢復的模型。原排程 8.924 秒寫完才逾時，三種新策略都在第 16 塊後逾時。當時因此建議先將 6 秒門檻、最長 2.2 秒的做法限制在獨立的大檔實驗，保留原入口。實機若在長空檔內仍無新的雙向回呼，就沒有採用該策略的證據。當時尚未確認 Windows 能在傳檔途中恢復，也未排除對端自身的等待期限。任何實測或重傳前均須另行確認。
+
+### 2026-12-23 Mac → Windows 正式單檔心跳恢復
+
+Finder 複製和本機選檔共用 SampleFileLink 的預設排程。只在非末塊邊界判斷，不設檔案大小門檻。原排程僅作離線對照。合成 Sample.txt、反向傳檔和圖文同步不受影響。
+
+- 正式 Finder 入口為 `zsh -f image-trial.zsh --live-finder-file-once`。實機只在當次明確同意後執行，依序等候 FINDER_COPY_READY、Selected file confirmation pending、FILE_PASTE_READY，再分別通知 Finder ⌘C、本機確認、Windows 空白資料夾 Ctrl+V。原廠暫停、接手、鎖定與隱私規則不變。
+- 舊 `--live-finder-file-heartbeat-once` 保留相容性，排程與正式入口相同，紀錄前綴仍為 logs/finder-file-heartbeat-。本機選檔入口為 `--live-selected-file-once`。
+- 離線回歸執行 `./build.sh`，524 MiB 對照用 `zsh -f image-trial.zsh --simulate-file-heartbeat`，164 MiB 案例用 `zsh -f image-trial.zsh --simulate-selected-file`。
+
+每個非末塊完成時，讀取距上次接收心跳及當前未完成心跳寫入的時間。任一達 6,000 ms，才在該邊界啟動延長等待。只暫停新增資料框，未打斷已提交的寫入，也不在區塊中間截斷。兩向都收到嚴格晚於該邊界的成功回呼即可回到原本的傳送條件。否則最多排定 2,200 ms，包含原空檔。第一次模擬以固定 20 ms 輪詢出現 2,208 ms，現已將最後一次輪詢限制為剩餘時間。實機排程、程序檢查等仍可能讓實際送出時間稍晚。
+
+同一停滯只嘗試一次，未收到兩向新回呼不重複延長。每框身分、狀態、內容與順序檢查不變，持續處理取消和週期檢查。HeartbeatWatch 的兩個 10 秒期限先到即停，等待期間不暫停計時。Selected file pause start 記錄區塊與觸發時長，pause end 記錄等待毫秒及 rx、tx，僅 rx=true tx=true 表示兩向回呼都出現。取消、原廠重啟或先達硬期限可能只有 start。沿用原本的完成框與 Windows 貼上待確認判斷。
+
+#### 正式模式的 164 MiB 離線回歸
+
+對端在空閒 1.7 秒後回應時，第 12 塊後等待 1,704 ms，21 塊全部完成，680 框均經檢查。若持續沒有回應，僅等待一次 2,200 ms，第 16 塊後觸發接收逾時，未送完成框。過去用來比對完成框與延遲回呼先後的測試仍以舊排程作對照。
+
+#### 524 MiB 合成快照回歸
+
+66 塊，兩模式共用同一份快照。模擬對端依資料管道的空閒時間決定是否提供心跳回呼，不讀取送端的等待旗標。一般案例每框 10 ms、週期檢查 64 ms，首筆心跳寫入先完成，之後模擬寫入比接收早 200 ms 恢復。時間為模擬時鐘，不是 USB 效能保證。
+
+| 條件 | 結果 |
+|---|---|
+| 原版，空閒 1.7 秒才恢復 | 22 塊後接收逾時，沒有延長等待 |
+| 正式，空閒 1.7 或 2.1 秒才恢復 | 各恢復 4 次，資料與完成框共耗時 35.858、37.106 秒。各驗證 2,165 框，所有資料逐 byte 相符 |
+| 持續無回應 | 等待一次 2,200 ms，16 塊後接收逾時，可能比原版更早停在較少的區塊 |
+| 僅接收或僅寫入恢復 | 各只等一次 2,200 ms，另一方向獨立觸發寫入或接收逾時 |
+| 等待期間取消、原廠重啟 | 第 12 塊後停止，均未送下一塊 |
+| 每框 250 ms，接收期限早於等待上限 | 第一塊後在等待中觸發接收逾時，不會多等 2.2 秒 |
+
+#### 2026-12-23 15:49 實驗入口實機結果
+
+本機紀錄 `logs/finder-file-heartbeat-20261223-154910-FCKtGP` 顯示 66 塊全部寫完。第 15、32、48、63 塊後分別停送 1,169、1,942、1,967、1,047 ms，四次均有新的雙向心跳回呼。完成框寫入後 1,711 ms 收到心跳，1,742 ms 收到心跳寫入回呼。trial status 0，原廠接手後回報 loginAndHeartbeat。
+
+使用者確認 Windows 貼上成功，檔案大小 546,485,183 位元組與 Mac 相符，F1 可正常切換。未逐位元組比對兩端檔案。這次驗證了傳輸期間心跳可恢復，尚不能判定長期穩定性或 USB 省電設定對斷線的影響。失敗不自動重傳。
+
+#### 2026-12-23 正式單檔入口實機結果
+
+`logs/finder-file-20261223-160654-tiUPjF` 等待下載請求逾時，寫入 0 位元組。使用者另行同意的重試 `logs/finder-file-20261223-161110-ZpJUX4` 完成 66 塊、546,485,183 位元組。第 14、29、46、60 塊後分別等候 1,959、1,227、1,965、1,853 ms，四次收發心跳都恢復。trial status 0，原廠 loginAndHeartbeat。使用者回報 Windows 貼上成功、大小相同、F1 正常。未逐位元組核對實檔，此結果僅適用於單次正式傳送。
+
+### 2026-12-23 同一連線的文字、圖片與單檔同步
+
+保留原 180 秒圖文入口與兩個方向的單次傳檔入口。新增的常駐模式只在手動開啟的前景工作階段運作，沒有安裝登入項目、背景服務或自動重試。只在使用者當次明確同意後，從本目錄執行一次 `zsh -f image-trial.zsh --live-clipboard-files`。先保存兩端重要剪貼簿內容、備妥本機鍵鼠與空白測試資料夾。原廠共享暫停，結束後腳本嘗試恢復及確認接手。
+
+控制窗起始暫停。按「開始同步」後僅處理新複製的內容，文字及圖片自動同步並可取代剪貼簿。操作前請排除機密內容。這個入口沒有 180 秒倒數和 10 分鐘總上限，按「結束連線」或關窗退出。閒置時暫停後可恢復，圖檔或單檔交易中按暫停會結束連線，已寫出資料無法撤回。每次只處理一筆交易，忙碌時新的遠端通知可能略過，請等計數更新及檔案閒置後再複製下一筆。
+
+- Mac → Windows 在 Finder 前景選取單一檔案，按 ⌘C。核對本機路徑與大小後，60 秒內按「傳送至 Windows」。確認後才由背景工作讀取同一個已驗證的檔案描述符，建立不具名快照。收到 FILE_PASTE_READY 才在 Windows 本機空白資料夾按一次 Ctrl+V，限 120 秒。寫完後觀察 5 秒。送出計數僅表示 Mac 端寫入完成並結束觀察。
+- Windows → Mac 在檔案總管複製單一檔案。通過雙欄位與路徑檢查後才顯示確認視窗，60 秒內按「確認下載」才發出請求。完成驗證後，Mac 剪貼簿指向保留的私有暫存副本，收到 WINDOWS_FILE_WRITTEN 再到 Finder 空白資料夾貼上。工具不開啟、執行或解壓檔案。
+- 文字、圖片及單檔共用 Pipe 1 序號，檔案框先依原編碼器驗證，再統一寫入頭尾序號。保留逐框守衛、區塊間 6 秒觸發及最多 2.2 秒停送、收發各自 10 秒逾時。等待確認期間仍處理心跳。控制訊息不授權讀檔。來源變更或拒絕確認不自動重送。記錄使用固定標籤、計數與時序，路徑只在本機確認視窗顯示。
+
+離線執行 `./build.sh`，或用建置後的 `zsh -f image-trial.zsh --simulate-clipboard-files` 單跑混合案例。模擬連線跨過 600 秒，交替收發文字、圖片及單檔，核對合成檔內容、序號、37 次正向逐框檢查、兩向計數與避免回送。另測取消、暫停、雙欄位不符、偽造請求與本機剪貼簿變更。離線測試未操作實際控制窗、USB 或系統剪貼簿。
+
+#### 2026-12-23 常駐模式等待 Windows 貼上時過早清除檔案
+
+歷史實機紀錄 `logs/clipboard-files-20261223-162803-Sg64c0` 顯示兩次 FILE_PASTE_READY 後，資料讀取數先後由 89 增至 91、93 增至 95，均在 120 秒內出現 `route=nonXML command=download`。這條紀錄只在沒有進行中檔案交易時才會出現，舊版將 0x10 和 0x0B 合併分類。未見 request validated，結束計數 sent=0、applied=1。雙向文字、截圖及 Windows → Mac 的 16,777,216 位元組檔案均由使用者確認。Windows 正向進度卡住，結束後原廠重新接手，使用者確認 F1 正常。
+
+舊程式在等待期間收到非狀態類的 0x39 即清除已確認的快照。舊紀錄沒有記下當時的 XML 類型或剪貼簿版本變動，無法判定實機觸發條件。先前截圖紀錄中曾有 148 位元組的未識別 XML 緊接 0x10，因此離線以同長度的合成控制訊息模擬此順序，沒有重放真實內容。舊版只送通知，下一框走閒置流程，檔案資料 0 位元組。新版通過同一案例，8,388,731 位元組逐一比對相符，37 框均經檢查。
+
+等待貼上時，只有格式及長度符合限制、單框且單一命令、不含剪貼簿、取消或錯誤訊號的控制訊息可略過。準備階段仍只略過兩種橋接狀態訊息。程式不執行附帶命令，不因控制訊息傳檔或重設期限。新剪貼簿通知、版本改變、歧義或損壞的 XML 仍使舊檔案失效。只有原有驗證通過的 0x10 能開始送資料，保留每框檢查、120 秒貼上期限及心跳收發各自 10 秒保護。
+
+`--simulate-clipboard-files` 包含 13 種傳輸情境及 XML 分類檢查。新增測試含控制訊息後的合法及偽造請求、新複製、本機版本變更、破損 XML、取消與期限。重測時核對 `Clipboard file stage=` 的 keep、clear、opcode 及 request validated。opcode 16 和 11 分別對應 0x10 和 0x0B，不代表已通過請求驗證。日誌不記錄未知命令名稱、檔名、路徑或內容。新版常駐模式仍須另行同意才可實測。
+
+### 2026-12-23 遠端暫停旗標與免拔插恢復（離線）
+
+結論：原廠 Mac 端能偵測暫停解除並重新建立連線，但在持續回報 02 0B 的輪詢分支中，沒有看到主動讓對端退出暫停的動作。Windows 主機是否睡眠和橋接器標示遠端暫停是不同觀察。保留原就緒檢查，不強制清旗標或略過檢查。
+
+#### 故障依據與限制
+
+- logs/finder-file-heartbeat-20261223-145639-Fl4RVZ 的 12 次控制查詢均為 02 0B，初始化 notReady，未進傳檔、心跳或 2.2 秒停送。原廠接手檢查在 90 秒內未確認。使用者回報未拔插、Windows 未睡眠或鎖定、F1 無法切換。
+- 同日先前唯讀檢查顯示，原廠背景程序於 14:59:21 啟動，14:59:22 開啟裝置，15:01 仍持有介面 0 和 5。14:59:24 至 15:02:33 的摘要有 10 筆 checkRemoteDev 0 1 2 b 0 和 380 筆 checkRemoteDev 0 2 8 0。當時未確認雙向登入。以上是先前觀察，本輪沒有再讀實機狀態。
+- 與上次控制要求直接逾時不同，本次有狀態回傳。0x6351 的四欄依序為 _remoteDevOn、B & 2、B & 8、A & 8。0 2 8 0 可以確認兩個暫停位元與遠端存在位元的狀態，不能當成完整的兩個原始位元組。
+
+#### 原廠狀態轉移
+
+以本機 OTiTransfer x86_64（SHA-256 同「原廠狀態與恢復條件」）的 otool -ov、-tvV 及常數交叉核對。A、B 分別為狀態的第一、第二位元組。USB 要求 0xF1 與鍵盤 F1 快捷鍵無關。
+
+| 映像偏移 | 行為 |
+|---|---|
+| 0x3CEA、0x467C | 初始化與開啟時 0x48 起的四個旗標中，_remoteDevOn、_remoteAppOn 為 0，_remoteDevSuspend（0x4B）預設為 1。初次讀到暫停狀態不必然印出 Remote is suspend。 |
+| 0x47D5、0xA2C0、0x5FF0–6015 | 約每 0.5 秒檢查。_remoteAppOn 為 0 時，透過 getDevStatus: 讀兩個位元組，失敗就退出這一輪。 |
+| 0x60A6–60E6、0x6250–6267、0x6301–6364 | B & 0x0A 等於 0x0A 時，設為或維持暫停。對 02 0B 且遠端尚未上線，轉往輸出遮罩值並返回，不會進入裝置上線流程。 |
+| 0x60E8–611A、0x636D–637E | B & 0x0A 等於 0x02，例如 B 回到 03，才把已設的 _remoteDevSuspend 清零。若原先 _remoteDevOn 為 1，接著 closeDev、openDev。重開後仍須重新判讀。 |
+| 0x6250–6267、0x63C2–6438、0x64A0–6519 | 若遠端原先未上線，還要 A 的 0x08 清除、速度位相符等。一般慢速分支在計數超過 7 後可標記上線、通知並排入 Pipe 4 首筆心跳讀取。清旗標本身不保證登入成功。 |
+| 0x5A63–5A77、0x5BE4–5BF0、0x5D1C–5D38 | 遠端未上線或暫停時跳過獨立心跳送出。遠端程式未上線或暫停時資料執行緒等待。這也解釋為何本次不適合先改傳檔心跳排程。 |
+
+#### 其他路徑
+
+- U3MacKMLink 的 receiveWakeNote: 註冊 NSWorkspaceDidWakeNotification（0x10000C3D2）。0x10000A511–A579 處理 Mac 自身喚醒，依條件設偏好並呼叫 relaunchApp。沒有證據顯示此處能令遠端狀態位元轉變。
+- GoBridgeDemonU3 的 moveMouseForTempHotkeySwitch（0x10001368F）呼叫 OTi_SendHIDPacket，OTiTransfer 0x7B44 起分派 HID。靜態檢查主程式、背景程式及 KMKeyMouse.dylib 沒有找到 F1 直接呼叫該方法的證據。一般滑鼠鍵盤路徑另有 isRemoteDevOn 檢查。不能據此推定 HID 能喚醒，更不能把模擬輸入當成無副作用的狀態查詢。
+- OTiTransfer 0x4AA8 的 resetOtiDev 包含改速度、關閉、等待及重開。它不在本次持續暫停分支內，未驗證能恢復。沒有執行此路徑。
+- 本次 checkout 搜尋 SmartData.exe 及 *transfer*.dll 未找到 Windows 端程式。僅憑 Mac 程式與先前狀態無法確定旗標是由 Windows USB 介面電源狀態、橋接韌體或其他因素造成。下次若經同意，先被動觀察原廠既有查詢是否從暫停轉到可用，再核對遠端上線、雙向登入和 F1。未授權前勿啟動觀察或改動裝置。
+
+### 2026-12-23 免拔插恢復的三條路徑（離線續查）
+
+本節只核對既有檔案、原廠 x86_64 程式和本機 SDK。未啟動原廠、未查詢 USB、未讀取新的系統日誌、未傳送 HID 或測試切換。上節 02 0B 是故障時的歷史觀察，不能代表目前狀態。
+
+#### Windows 電源與診斷限制
+
+Windows 清醒的使用者回報和 02 0B 並不矛盾。原廠以自訂 0xF1 查詢取得橋接器狀態，這筆資料沒有說明哪個 Windows 電源政策導致暫停。NativeKM/Windows/KMLink-Diagnostics.ps1 的 Get-PowerSummary 只查電源計畫索引，Get-LinkDevices 只取 PnP 列舉、類別和狀態。即使有電源計畫設定，也不能直接證明事件當下進入選擇性暫停。此 checkout 沒有找到 Windows ETL、JSONL、INF、SYS 或封包擷取檔。腳本的 Offline 區段為合成資料。現有程序名稱篩選也未涵蓋單獨命名的 SmartData，不能用該篩選的空結果推斷它未啟動。使用者先前已告知公司端不能執行 PowerShell 腳本。
+
+#### 標準 USB 喚醒與橋接器旗標
+
+本機 macOS SDK 的 IOKit/usb/AppleUSBDefinitions.h 第 282、1067、1082 行分別定義組態描述符的 RemoteWakeCapable（bit 5）、裝置狀態的 RemoteWakeEnable（bit 1）與標準功能選擇碼。這三個欄位不同於廠商狀態 B 的 bit 3。IOUSBLib.h 第 1350–1360 行的 USBDeviceSuspend 針對已開啟裝置所接的本機埠。不能由這個介面推論能強制喚醒 Windows 端。
+
+Bridge/DescriptorCheck.swift 的實機輸出只列介面 5 端點及方向，離線 fixture 的屬性值不是真機證據。既有 logs 中未找到 bmAttributes、remote wake 或 Windows 裝置電源資料。即使日後能證明 Mac 這一側宣告可喚醒，也不能代替 Windows 端的實際啟用狀態。原廠兩個遠端 HID 函式使用供應商控制要求（OTiTransfer 0x662D、0x6698），未證明會使 B 的 0x08 清除。
+
+#### 熱鍵已觸發，不代表 HID 能送達
+
+- KMKeyMouse.dylib 的 CKMEvent::OnHotKey 在 0x5E72 呼叫 onHotkeySwitch:，之後才判斷切換是否啟用及方向（0x5EB7、0x5ED8）。故障時的熱鍵事件不能證明其後的分支已執行。
+- 一般 SendMouseEvent 在 0x7B4C 查 isRemoteDevOn，為假則跳到 0x7DE0 返回。SendKeyboardEvent 在 0x6FE2 同樣檢查，為假時由 0x7060 返回。GoBridgeDemonU3 的 0x1000135CD 讀取 _isRemoteDevPlug，0x100015AA1 初始化為 0，remoteDevOn: 的 0x100016911 才設為 1。此上線條件不同於應用程式登入。
+- 另一路 OnHotKey 在 0x5FDB 傳入 4 給 SwitchToRemote。跳表 0x84E4 的第 4 號項目指往 0x83EE，0x8454 要求 remoteOSVersion 恰為 0x20 才繼續到 0x8486 或 0x84CA 的 sendMouseData:。GoBridgeDemonU3 的 remoteIsWindows（0x10002A961）要求版本小於 0x10，remoteIsLinux（0x10002A984）比對高半位元組 0x20。OTiTransfer 的 GB_OS_TYPE_WIN 和 GB_OS_TYPE_LINUX 也分別為 0x00 與 0x20。這條直接滑鼠分支不適用於正確辨識為 Windows 的對端。
+- 以上不能排除未公開的韌體行為或其他動態呼叫。沒有證據支持以鍵鼠注入來解除本次暫停。下一步優先設計不需 PowerShell 的 Windows 端唯讀對照，核實裝置身分及故障期間的電源狀態，再比對 Mac 端原廠狀態轉移。未取得新同意前不做實機觀察或介入。
+
+## 常駐同步正常登出（2026-12-23）
+
+只有 `--live-clipboard-files` 的「結束連線」及關閉控制窗會嘗試正常登出。180 秒圖文、文字、單次傳檔與原廠恢復工具不變。暫停同步本身不送登出。要保留故障現場時只跑離線測試，不啟動實機入口。
+
+### 結束連線
+
+TextSyncLink 收到停止操作後先停用剪貼簿，捨棄當輪已到的資料，後續只處理連線事件與登出回覆。已暫停同步的工作階段也可正常登出。若登入後未滿 2 秒、雙向登入或近期心跳不足、仍有文字寫入或圖檔交易（含等待確認及等待貼上），則略過登出，走既有清理流程。故障、異常退出或交易中暫停都不補送。原廠身分或 Pipe 1 守衛失敗即中止。
+
+SessionLogout 使用現有傳輸序號，最多送一框，保留 Pipe 2 讀取和正常心跳輪詢。開始後不能恢復剪貼簿同步。固定摘要 `Clipboard logout submitted` 表示已排入寫入，`written=true` 表示本機收到完整寫入回呼。`result` 可為 acknowledged、unconfirmed、rejected、skipped 或 aborted。日誌不輸出名稱及封包內容。無回覆不重試。原廠重新接手、雙向登入、後續心跳與 F1 功能須分開核對，不能由 NativeKM 退出碼判定。
+
+### 離線驗證與實機界線
+
+本目錄的 `./build.sh` 包含登出測試，編譯後可單獨執行 `./Heartbeat30 --simulate-logout` 和 `./Heartbeat30 --simulate-clipboard-files`。兩者使用合成資料，不列舉裝置。首次實機驗證須在取得使用者當次同意、原廠 F1 已恢復後，透過 `zsh -f image-trial.zsh --live-clipboard-files` 啟動一次。先維持暫停，不複製或傳檔，待連線穩定後按「結束連線」。等候原廠接手確認後再測 F1。
+
+### 協定依據與限制
+
+Mac 原廠 GoBridgeDemonU3 x86_64 的 LogoutCommand.init 設定 0x02（0x5AF9）。encodeData（0x5A25）接續父類別的一位元組命令，加入一位元組 UTF-8 長度和名稱，不附 NUL。terminateDemon（0x125DA）停止傳檔後，僅在 didLoginToRemote 成立時才建立登出命令，然後停止接收並呼叫 OTi_Close。OTiCommand.doCommand:（0x261B6）透過 OTi_SendData 排入佇列，排入成功無法保證已送達。原廠 closeDev 的三秒等待發生在關閉介面之後，不能當作等待登出回覆的依據。
+
+傳送端只使用與登入一致的固定名稱 NativeKM-Test。15 位元組的有效內容以 02 0D 開頭，包在單片 262,144 位元組框裡。沿用 ClipboardSequence。離線測試在模擬登入後再消耗兩個分片及一個訊息序號，驗證下一框序號為 5、訊息序號為 4，核對前後標頭、名稱、長度與補零。實機送出前使用 FileFrameGuard.check，離線由合成程序表執行同一套 FileFrameGuard.inspect，兩者另查原廠狀態及 Pipe 1。
+
+Mac 原廠 handleLogout:（0x272C0）會產生 ResponseResult。Windows 的實際回覆未確認。目前僅將單片、34 位元組、A1 02 00 後接 31 個零的候選格式記為 acknowledged。其餘欄位吻合且結果碼非零時記為拒絕。無法據此證明 Windows 已清除工作階段。
+
+### 模擬與驗收
+
+LogoutSimulation.swift 使用合成控制事件、程序表和 USB 回呼，經過與常駐入口相同的 TextSyncLink、SessionLogout、ClipboardSequence、monitor 和 HeartbeatWatch。31 個案例覆蓋初始暫停後退出、過早停止、關閉期間的新複製、守衛耗時造成心跳過舊及同一毫秒先到的舊回覆等。另有 2 個文字與圖片寫入未完成時的停止案例。常駐傳檔模擬也會核對交易結束後的登出序號和守衛次數。
+
+- Pipe 1 自送出起有獨立 10 秒上限。完整寫入回呼後觀察 2 秒，採左閉右開區間。這是本地實驗參數，並非原廠時限。採單調時鐘整數奈秒避免浮點邊界誤判。正常與延遲 1,980 ms 可確認；無回覆、早到、舊回呼、無關命令或剛好 2,000 ms 均未確認，不重送。
+- 破損尾標頭、短讀寫、分片登出回覆、格式不符、對端登出、模擬拔除與逾時均中止。先清理模擬管線，再關閉模擬控制介面。實體 USB 非同步取消回呼的時間及實際原廠接手仍待驗證。
+- 分別讓心跳接收或寫入停滯，讓登出寫入在 9,500 ms 才完成。驗證等候回覆期間兩個心跳期限各自在原本的 10,000 ms 邊界中止，沒有被登出回呼刷新。

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import IOKit
 
 enum InitFailure: Error, Equatable {
@@ -115,21 +115,58 @@ func withReadyControl(_ control: StatusControl, guardVendor: () throws -> Void,
 
 func initializedLive(login: Bool = false, duplex: Bool = false, peerFirst: Bool = false,
                      holdAfterLogin: Bool = false, fixedText: Bool = false, receiveFixedText: Bool = false,
-                     fixedImage: Bool = false) throws {
+                     fixedImage: Bool = false, receiveImage: Bool = false, screenshotOffer: FixedOffer? = nil, sampleFile: Bool = false,
+                     selectedFile: SelectedFile? = nil,
+                     receiveFile: Bool = false, noticeOnly: Bool = false) throws {
+    let sendingFile = sampleFile || selectedFile != nil
+    guard !sendingFile || (login && duplex && peerFirst && holdAfterLogin && !fixedText &&
+          !receiveFixedText && !fixedImage && !receiveImage && screenshotOffer == nil &&
+          !(sampleFile && selectedFile != nil)) else { throw TrialError.unexpectedLayout }
+    let sendingImage = fixedImage || screenshotOffer != nil
+    guard !(receiveFile || noticeOnly) || (!(receiveFile && noticeOnly) && login && duplex && peerFirst && holdAfterLogin && !sendingFile &&
+          !fixedText && !receiveFixedText && !sendingImage && !receiveImage) else { throw TrialError.unexpectedLayout }
+    let approval = receiveFile ? MainActor.assumeIsolated { ReverseFileApproval() } : nil
+    defer { if let approval { MainActor.assumeIsolated { approval.close() } } }
+    var fileReceiver: ReverseFileLink?
+    var receiver: ReverseImageLink?
     try withDataInterface { link, service in
         try validateHeartbeatPipes(link, dataRead: true)
         let control = try USBControl(siblingOf: service)
         try withReadyControl(control, guardVendor: vendorGuard) {
+            if let approval {
+                fileReceiver = ReverseFileLink(status:link.loginOutStatus,revision:{ NSPasteboard.general.changeCount },
+                    approval:{ notice in MainActor.assumeIsolated { approval.poll(notice) } })
+            }
+            if receiveImage {
+                receiver = ReverseImageLink(status:link.loginOutStatus, currentRevision:{ NSPasteboard.general.changeCount })
+            }
+            let incoming: (any ReverseTransfer)? = noticeOnly ? FileNoticeProbe() : ((receiver as (any ReverseTransfer)?) ?? fileReceiver)
             let probe = login ? LoginProbe(duplex: duplex, peerFirst: peerFirst, status: link.loginOutStatus) : nil
             _ = try monitor(link, dataRead: true, outStatus: link.heartbeatOutStatus,
                             activityMode: true, login: probe, holdAfterLogin: holdAfterLogin,
                             fixedTextStatus: fixedText ? link.loginOutStatus : nil,
                             receiveFixedText: receiveFixedText,
-                            image: fixedImage ? FixedImageLink(status:link.loginOutStatus) : nil,
+                            image: sendingImage ? FixedImageLink(status:link.loginOutStatus,
+                                timeline:ImageTimeline(start:link.now, utcStart:Date()),prepared:screenshotOffer) : nil,
+                            reverseTransfer: incoming, sample: sendingFile ? SampleFileLink(status:link.loginOutStatus,selected:selectedFile,
+                                frameGuard:selectedFile == nil ? link.ensureVendorStopped : FileFrameGuard.check) : nil,
                             report: { print($0) })
         }
     }
-    if fixedImage { print("Image paste window closed. Windows paste unverified.") }
+    if noticeOnly { print("Reverse file notice trial ended. No download.") }
+    else if let fileReceiver {
+        try vendorGuard()
+        try fileReceiver.publish(ReceivedFile.writeLocal)
+        print("WINDOWS_FILE_WRITTEN")
+        fflush(stdout)
+    } else if let receiver {
+        try receiver.publish(ReverseImageLink.writeLocal)
+        print("REVERSE_IMAGE_WRITTEN")
+        fflush(stdout)
+    }
+    else if selectedFile != nil { print("Selected file trial ended. Windows paste unverified.") }
+    else if sampleFile { print("Sample trial ended. Windows paste unverified.") }
+    else if sendingImage { print("Image paste window closed. Windows paste unverified.") }
     else if receiveFixedText { print("Reverse comparison complete. No pasteboard access.") }
     else if fixedText { print("Fixed-text trial ended. Verify in a blank Windows editor.") }
     else if holdAfterLogin { print("60 s post-login heartbeat observation completed.") }

@@ -46,7 +46,10 @@ struct Fragment: Equatable {
         }
         let trailer = bytes
         bytes += payload
-        bytes += repeatElement(0, count: Self.capacity - payload.count)
+        // Bulk zero fill: a short final fragment can need almost a full frame of padding.
+        if payload.count < Self.capacity {
+            bytes += [UInt8](repeating: 0, count: Self.capacity - payload.count)
+        }
         bytes += trailer
         return bytes
     }

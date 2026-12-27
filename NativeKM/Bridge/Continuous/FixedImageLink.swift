@@ -1,7 +1,20 @@
 import Foundation
 
+// One clock sample per trial. USB callback times and all deadlines stay monotonic.
+struct ImageTimeline {
+    let start: TimeInterval
+    let utcStart: Date
+
+    func stamp(_ time: TimeInterval) -> String {
+        let elapsed = Int64(((time - start) * 1000).rounded())
+        let utc = Int64((utcStart.timeIntervalSince1970 * 1000).rounded()) + elapsed
+        return "utcMs=\(utc) trialMs=\(elapsed)"
+    }
+}
+
 // Serial Pipe 1 writes. Pipe 2 accepts at most one bounded virtual download batch.
 final class FixedImageLink {
+    private let timeline: ImageTimeline
     private let status: () -> Int32
     private var offer: FixedOffer?
     private var pending: OperationSlot?
@@ -53,31 +66,42 @@ final class FixedImageLink {
             phase = "post elapsedMs=\(Int(((arrival-start)*1000).rounded()))"
             slot.discardFrame()
         } else { phase = "transfer" }
-        report("Image IN phase=\(phase) " + (slot.frameSummary ?? "incomplete"))
+        report("Image IN phase=\(phase) \(timeline.stamp(arrival)) " + (slot.frameSummary ?? "incomplete"))
     }
 
-    init(status: @escaping () -> Int32) { self.status = status }
+    var syncSequence: ClipboardSequence?
+    private var prepared: FixedOffer?
+
+    init(status: @escaping () -> Int32, timeline: ImageTimeline, prepared: FixedOffer? = nil) {
+        self.prepared = prepared
+        self.status = status
+        self.timeline = timeline
+    }
 
     func step(_ link: Transport, incoming: OperationSlot?, ready: Bool,
               report: (String) -> Void) throws -> Bool {
         if let finished {
             guard link.now - finished >= Self.observation else { return false }
-            report("Image observation complete seconds=\(Int(Self.observation)) frames=\(observedFrames) Windows paste unverified.")
+            report("Image observation complete seconds=\(Int(Self.observation)) frames=\(observedFrames) \(timeline.stamp(link.now)) Windows paste unverified.")
             return true
         }
         if offer == nil && ready {
             try link.ensureVendorStopped()
-            offer = try FixedOffer()
+            offer = try prepared ?? FixedOffer()
+            prepared = nil
         }
         guard let offer else { return false }
         if let slot = pending, let (_,count) = slot.result {
             try slot.check()
-            try offer.written(bytes:count, at:slot.callbackTime ?? link.now)
-            if offer.completed { finished = slot.callbackTime ?? link.now }
+            let completedAt = slot.callbackTime ?? link.now
+            try offer.written(bytes:count, at:completedAt)
+            if offer.completed { finished = completedAt }
             pending = nil
-            report("Image write completed frame=\(offer.submitted)")
+            let event = offer.completed ? "finalWrite" : (offer.submitted == 1 ? "notice" : "write")
+            report("Image write completed frame=\(offer.submitted) event=\(event) \(timeline.stamp(completedAt))")
         }
         if offer.completed {
+            if syncSequence != nil { return true }
             // Deliver the cue through a pipe immediately, even when stdout is block-buffered.
             report(Self.pasteReady)
             fflush(stdout)
@@ -87,13 +111,14 @@ final class FixedImageLink {
             defer { slot.discardFrame() }
             report("Download control id=\(slot.buffer[20])")
             try offer.receive(UnsafeBufferPointer(start:slot.buffer,count:slot.capacity), at:slot.callbackTime ?? link.now, report:report)
-            report("Validated fixed image request")
+            report("Validated image request")
         }
         if let packet = try offer.next(at:link.now) {
             guard pending == nil else { throw OfferFailure.invalidState }
             let rc = status()
             guard rc == 0 else { throw TrialError.usb("pipe 1 image",rc) }
             let slot = try OperationSlot(imageTrialFrame:packet)
+            syncSequence?.stamp(slot)
             try link.submit(slot)
             pending = slot
             let frame = packet.bytes
@@ -108,6 +133,8 @@ final class FixedImageLink {
     func finish(_ link: Transport) {
         if let pending, pending.result == nil { link.cancel(1) }
         pending = nil
+        prepared?.close()
+        prepared = nil
         offer?.close()
         offer = nil
     }

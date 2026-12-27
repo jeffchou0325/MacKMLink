@@ -1,12 +1,22 @@
 # MacKMLink
 
-透過 HAGIBIS USB 3.0 Data KM Link Hub 連接 Mac 與 Windows。NativeKM 是原生 Swift 實驗程式，目標是替換 Mac 端的原廠程式，Windows 端沿用 KMLink。
+透過 HAGIBIS USB 3.0 Data KM Link Hub 連接 Mac 與 Windows。[NativeKM W7](NativeKM/Windows/WinUSB/README.md#W7-複製F1貼上) 提供 Mac 與 Windows 原生常駐程式，支援 F1 鍵鼠切換、圖文剪貼簿及雙向單檔傳輸。
+
+## NativeKM 7.0.11
+
+下載 [Mac App 7.0.11](Builds/NativeKM-W7-9380806A74-051D489474/NativeKM-W7-9380806A74-051D489474-Mac-App.zip) 和 [Windows 7.0.10](Builds/NativeKM-W7-9380806A74-051D489474/NativeKM-W7-9380806A74-051D489474-Windows.zip)。這次只更新 Mac，已安裝 7.0.10 的 Windows 端不必換版。[版本索引與校驗方式](Builds/README.md)列出歷史版本和各種套件的用途。
+
+- Mac 使用固定簽章。F1 切到 Windows 後，短按 Caps Lock 切中英文，長按切換大小寫，單按 Shift 不切換輸入法。首次使用需確認 macOS 已允許 NativeKM 輸入監控。其他 Mac 不會自動信任本機簽章或沿用本機授權。
+- 在 Finder 選取單一檔案後，可用「服務 → 傳送到 Windows…」選擇目的資料夾。Windows 本次連線的瀏覽及傳入許可預設開啟，可在系統匣取消。
+- 從 Finder 複製後按 F1，可在 Windows 直接按 Ctrl+V。要用滑鼠貼上，先在 Windows 系統匣註冊「從 Mac 貼上檔案」，再從桌面或資料夾空白處選用 NativeKM 專用命令。
+
+[Mac 打包與簽章](NativeKM/Windows/WinUSB/MacApp/README.md) · [雙端操作及限制](NativeKM/Windows/WinUSB/README.md)
 
 ## 2026-12-17 開發進度
 
 - [重連工具](KMLink-Reconnect.command)與 [Dock 版 App](KMLink%20Reconnect.app) 用於重啟 Mac 原廠程式。App 保留 Apple Silicon 成品、圖示及內附腳本，未附啟動器原始碼。
 - [USB 與登入](NativeKM/Bridge/Continuous/README.md)已有雙向心跳與握手實測。滑鼠位移與雙向純文字剪貼簿已有實機測試紀錄。
-- [圖片傳輸](NativeKM/Bridge/ImageClipboard/README.md)目前只提供程式產生的固定圖。Mac 寫入成功，Windows 10 在保持 NativeKM 連線的 120 秒期間仍未貼出圖片。下一步是確認 Windows 剪貼簿是否更新、有哪些格式可用，避免擷取實際內容。
+- [圖片傳輸](NativeKM/Bridge/Continuous/README.md)（2026-12-21 更新）Mac → Windows 與 Windows → Mac 的單次截圖均已由使用者確認貼上成功。混合模式已分別實測雙向文字貼上（含 Windows PowerPoint → Mac），並在同一連線完成雙向截圖貼上。完整 180 秒穩定性仍待實測。
 - [Windows 診斷](NativeKM/Windows/README.md)包含程序、USB 與電源狀態檢查，尚未包含剪貼簿格式監測。
 
 ## Mac 離線驗證

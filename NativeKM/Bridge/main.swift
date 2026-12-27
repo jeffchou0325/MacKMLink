@@ -24,6 +24,17 @@ precondition(parsed == part)
 let full = Fragment(serial: 1, message: 1, index: 0, count: 2, payload: [UInt8](repeating: 7, count: 262104))
 let roundTrip = try Fragment.parse(full.encoded())
 precondition(roundTrip == full)
+// The final fragment of an 8 MiB file block follows 32 full frames.
+for n in [1, 8*1024*1024 + 17 - 32*Fragment.capacity, Fragment.capacity-1, Fragment.capacity] {
+    let payload = [UInt8](repeating:0xa5,count:n)
+    let tail = Fragment(serial:37,message:5,index:32,count:33,payload:payload)
+    let wire = try tail.encoded()
+    let decodedTail = try Fragment.parse(wire)
+    precondition(decodedTail == tail && wire.count == 262144)
+    precondition(wire[20..<(20+n)].elementsEqual(payload))
+    precondition(wire[(20+n)..<262124].allSatisfy { $0 == 0 })
+    precondition(wire.prefix(20).elementsEqual(wire.suffix(20)))
+}
 rejects(.invalidLength) { _ = try Login(os: 0, codePage: 0, name: String(repeating:"a", count:256)).encoded() }
 rejects(.invalidLogin) { _ = try Login.parse([1,0,0,0,1,0xff], bigEndian: true) }
 rejects(.invalidLogin) { _ = try Login.parse(Array(command.dropLast()), bigEndian: true) }

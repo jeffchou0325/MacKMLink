@@ -6,3 +6,4 @@
 *.cmd text eol=crlf
 *.app/** -text
 NativeKM/Bridge/TextClipboard/Windows-Test.txt -text whitespace=cr-at-eol
+Builds/** -text

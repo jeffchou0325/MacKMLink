@@ -15,6 +15,16 @@ private final class CommandReader: NSObject, XMLParserDelegate {
         "Cmd_Force_Remote_To_Switch_Local", "Cmd_Get_KM_Switch_Acknowlege",
         "Cmd_Notify_KM_Switch_To_Local", "Cmd_Notify_Remote_To_Switch_Back"
     ]
+    fileprivate static func commandLabel(_ token: String) -> String? {
+        known.first { $0.utf8.elementsEqual(token.utf8) }
+            ?? imageCommands.first { $0.utf8.elementsEqual(token.utf8) }
+    }
+    // A pending offer only needs to distinguish a competing copy from
+    // unrelated control traffic. Never dispatch a command or retain its text.
+    private var pendingFile = false
+    private var fileCommand: String?
+    private var fileConflict = false
+    private var clipboardFields = false
     private var image = false
     private var blocked: String?
     private var errorCode: String?
@@ -31,7 +41,7 @@ private final class CommandReader: NSObject, XMLParserDelegate {
     private var messageDepth: Int?
     private var inner: String?
 
-    static func identify(_ bytes: UnsafeBufferPointer<UInt8>, image: Bool = false) -> String {
+    static func identify(_ bytes: UnsafeBufferPointer<UInt8>, image: Bool = false, pendingFile: Bool = false) -> String {
         if image && bytes.count > 8197 { return "sizeLimit" }
         guard bytes.count > 5 else { return "invalid" }
         let length = UnsafeRawBufferPointer(bytes).loadUnaligned(fromByteOffset: 1, as: UInt32.self)
@@ -55,7 +65,7 @@ private final class CommandReader: NSObject, XMLParserDelegate {
         if text.hasPrefix("<?xml "), let end = text.range(of: "?>") { text.removeSubrange(..<end.upperBound) }
         if image {
             // A synthetic root accepts both single documents and sibling command/parameter pairs.
-            return parse("<Envelope>" + text + "</Envelope>", wrapped:true, image:true)
+            return parse("<Envelope>" + text + "</Envelope>", wrapped:true, image:true, pendingFile:pendingFile)
         }
         let format = encoding == .utf8 ? "" : (encoding == .utf16LittleEndian ? " utf16le" : " utf16be")
         let normal = parse(text, wrapped: false)
@@ -66,9 +76,10 @@ private final class CommandReader: NSObject, XMLParserDelegate {
         return fragment + " fragment" + format
     }
 
-    private static func parse(_ text: String, wrapped: Bool, image: Bool = false) -> String {
+    private static func parse(_ text: String, wrapped: Bool, image: Bool = false, pendingFile: Bool = false) -> String {
         let reader = CommandReader()
         reader.image = image
+        reader.pendingFile = pendingFile
         reader.offset = wrapped ? 1 : 0
         let parser = XMLParser(data: Data(text.utf8))
         parser.delegate = reader
@@ -77,6 +88,11 @@ private final class CommandReader: NSObject, XMLParserDelegate {
         let ok = parser.parse()
         if let failure = reader.failure { return failure }
         guard ok, parser.parserError == nil, reader.depth == 0 else { return "malformed" }
+        if pendingFile {
+            guard !reader.fileConflict, let kind = reader.fileCommand,
+                  reader.errorCode == nil else { return "ambiguous" }
+            return reader.clipboardFields && kind != "clipboard" ? "ambiguous" : kind
+        }
         if image {
             guard let outer = reader.kind, outer != "multiple" else { return "unknown" }
             let command = outer == "HookAppService" ? reader.inner : outer
@@ -110,6 +126,15 @@ private final class CommandReader: NSObject, XMLParserDelegate {
             let direct = top || parameterDepth == depth - 1 || messageDepth == depth - 1
             if direct && elementName == "Param_Sync_Running_Info" { syncDepth = depth }
             if syncDepth == depth - 1 && elementName == "OTIMSG" { syncMessageDepth = depth }
+            if pendingFile {
+                let name = elementName.lowercased()
+                if name.contains("clipboard") || name.hasPrefix("cp_") || name.hasPrefix("cb_") ||
+                    name.hasPrefix("nodeinfo") { clipboardFields = true }
+                if name.contains("cancel") || name == "errorcode" ||
+                    (elementName == "NP_Cmd" && !direct) || (elementName == "ExtraXmlCommand" && !top) {
+                    fileConflict = true
+                }
+            }
             let status = direct || syncDepth == depth - 1 || syncMessageDepth == depth - 1
             if (direct && elementName == "NP_Cmd") || (top && elementName == "ExtraXmlCommand")
                 || (status && elementName == "Param_Remote_Bridge_Blocked")
@@ -162,8 +187,21 @@ private final class CommandReader: NSObject, XMLParserDelegate {
                 } else { errorCode = "invalid" }
             } else if image {
                 // Use the local literal only, never the field text.
-                let label = Self.known.first { $0.utf8.elementsEqual(token.utf8) }
-                    ?? Self.imageCommands.first { $0.utf8.elementsEqual(token.utf8) }
+                let label = Self.commandLabel(token)
+                if pendingFile {
+                    if elementName == "ExtraXmlCommand" {
+                        if kind != nil || token != "HookAppService" { fileConflict = true }
+                    } else if fileCommand != nil || token.isEmpty || token.lowercased().contains("cancel") ||
+                        !token.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) ||
+                            (48...57).contains($0) || $0 == 95 }) {
+                        fileConflict = true
+                    } else if token.lowercased().contains("clipboard") {
+                        fileCommand = "clipboard"
+                    } else {
+                        fileCommand = label == "Cmd_Check_Bridge_Block_Status" ||
+                            label == "Cmd_Replay_Bridge_Block_Status" ? "status" : "control"
+                    }
+                }
                 if parameterDepth != nil {
                     inner = inner == nil ? (label ?? "multiple") : "multiple"
                 } else {
@@ -213,6 +251,12 @@ extension LoginProbe {
 }
 
 enum FixedImageXML {
+    static func commandLabel(_ token: String) -> String? { CommandReader.commandLabel(token) }
+
+    static func offerDisposition(_ payload: UnsafeBufferPointer<UInt8>) -> String {
+        CommandReader.identify(payload,image:true,pendingFile:true)
+    }
+
     static func summary(_ payload: UnsafeBufferPointer<UInt8>) -> String {
         CommandReader.identify(payload, image:true)
     }

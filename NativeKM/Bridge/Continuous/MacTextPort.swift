@@ -13,8 +13,32 @@ enum PlainTextPolicy {
     }
 }
 
+#if !NATIVEKM_W4
 // Instantiated only by the explicit live sync entry point after the USB preflight.
-final class MacTextPort: TextPort {
+final class MacTextPort: ImageClipboardPort {
+    private var job: PendingSnapshot?
+    private var dialog: ReverseFileApproval?
+    private var deadline: TimeInterval = 0
+    private var copyRevision: UInt64 = 0
+    static func automaticImage(_ items: [NSPasteboardItem], types: [NSPasteboard.PasteboardType]) throws -> Raster {
+        guard items.count == 1 else { throw ScreenshotFailure.unsupported }
+        let all = types + items[0].types
+        guard !all.contains(.string), !all.contains(.rtf), !all.contains(.rtfd), !all.contains(.pdf),
+              !all.contains(.html) else { throw ScreenshotFailure.unsupported }
+        return try MacScreenshot.read(items,boardTypes:types)
+    }
+
+    func currentImage() throws -> Raster {
+        let board = NSPasteboard.general
+        let types = board.types ?? []
+        guard types.contains(.png) || types.contains(.tiff) else { throw ScreenshotFailure.unsupported }
+        return try Self.automaticImage(board.pasteboardItems ?? [],types:types)
+    }
+
+    func replaceImage(_ tiff: Data, ifRevision revision: Int) throws -> UInt64 {
+        UInt64(try ReverseImageLink.writeImage(tiff,revision:revision,to:.general))
+    }
+
     var revision: UInt64 { UInt64(NSPasteboard.general.changeCount) }
 
     func currentText() -> String? {
@@ -42,12 +66,54 @@ private final class SyncContent: NSView {
     }
 }
 
+// Directions are always from the user's perspective, regardless of which app has focus.
+struct ClipboardCountRows: Equatable {
+    let toWindows: String
+    let toMac: String
+
+    init(sent: Int, applied: Int, imageSent: Int?, imageApplied: Int?, fileSent: Int? = nil, fileApplied: Int? = nil) {
+        func row(_ direction: String, _ text: Int, _ images: Int?) -> String {
+            let suffix = images.map { "    圖片 \($0)" } ?? ""
+            return "\(direction)    文字 \(text)" + suffix
+        }
+        toWindows = row("Mac → Windows",sent,imageSent) + (fileSent.map { "    檔案 \($0)" } ?? "")
+        toMac = row("Windows → Mac",applied,imageApplied) + (fileApplied.map { "    檔案 \($0)" } ?? "")
+    }
+
+    init(_ sync: TextSyncLink) {
+        self.init(sent:sync.sent,applied:sync.applied,imageSent:sync.images?.sent,imageApplied:sync.images?.applied,
+                  fileSent:sync.files?.sent,fileApplied:sync.files?.applied)
+    }
+}
+
 // Pump the small control window on the same thread as the USB run loop.
 final class SyncWindow: NSObject, NSWindowDelegate {
+    var images = false, files = false
     private var window: NSWindow?
     private var control = SyncControl.paused
     private let toggle = NSButton(title: "開始同步", target: nil, action: nil)
     private let label = NSTextField(labelWithString: "已暫停，兩端的新文字不會同步。")
+    private let toWindows = NSTextField(labelWithString:"")
+    private let toMac = NSTextField(labelWithString:"")
+
+    private func setCounts(_ rows: ClipboardCountRows) {
+        toWindows.stringValue = rows.toWindows
+        toMac.stringValue = rows.toMac
+    }
+
+    func showCounts(_ sync: TextSyncLink) {
+        if let files = sync.files {
+            let value = "常駐同步 · " + files.activity
+            if timer.stringValue != value { timer.stringValue = value }
+        }
+        let rows = ClipboardCountRows(sync)
+        guard rows.toWindows != toWindows.stringValue || rows.toMac != toMac.stringValue else { return }
+        setCounts(rows)
+        if let link = sync.images {
+            print("Clipboard textSent=\(sync.sent) textApplied=\(sync.applied) imageSent=\(link.sent) imageApplied=\(link.applied)")
+            fflush(stdout)
+        }
+    }
     private let timer = NSTextField(labelWithString: "剩餘同步時間 03:00")
     func showRemaining(_ seconds: Int) {
         let text = String(format: "剩餘同步時間 %02d:%02d", seconds / 60, seconds % 60)
@@ -55,14 +121,21 @@ final class SyncWindow: NSObject, NSWindowDelegate {
     }
 
     @objc private func switchMode() {
+        guard control != .stop else { return }
         control = control == .enabled ? .paused : .enabled
         toggle.title = control == .enabled ? "暫停同步" : "恢復同步"
-        label.stringValue = control == .enabled ? "雙向同步中，請勿複製機密文字。" : "已暫停。恢復時不補送舊內容。"
+        label.stringValue = control == .enabled ? (images ? "文字與圖片自動傳送中，請勿複製機密。" : "雙向同步中，請勿複製機密文字。") : "已暫停。恢復時不補送舊內容。"
     }
-    @objc private func endSession() { control = .stop }
+    @objc private func endSession() {
+        control = .stop
+        guard files else { return }
+        toggle.isEnabled = false
+        timer.stringValue = "正在結束連線"
+        label.stringValue = "已停止剪貼簿同步，請稍候。"
+    }
     func windowWillClose(_ notification: Notification) { endSession() }
     func makeContent() -> NSView {
-        let content = SyncContent(frame: NSRect(x: 0, y: 0, width: 410, height: 198))
+        let content = SyncContent(frame: NSRect(x: 0, y: 0, width: files ? 560 : (images ? 460 : 410), height: 260))
         let stop = NSButton(title: "結束連線", target: self, action: #selector(endSession))
         toggle.target = self
         toggle.action = #selector(switchMode)
@@ -70,10 +143,19 @@ final class SyncWindow: NSObject, NSWindowDelegate {
         let buttons = NSStackView(views: [toggle,stop])
         buttons.spacing = 12
         label.font = .systemFont(ofSize: 16, weight: .semibold)
-        let detail = NSTextField(labelWithString: "只同步開啟後複製的文字。接收時會取代剪貼簿。")
+        if images { label.stringValue = "已暫停。開始後將自動傳送文字與圖片。" }
+        let detail = NSTextField(labelWithString: files ? "單檔逐次確認。接收會取代剪貼簿。傳檔中暫停會結束連線。" : images ? "不逐張預覽。接收會取代剪貼簿。僅限測試內容。" : "只同步開啟後複製的文字。接收時會取代剪貼簿。")
         detail.textColor = .secondaryLabelColor
         timer.font = .monospacedDigitSystemFont(ofSize: 18, weight: .medium)
-        let stack = NSStackView(views: [timer,label,detail,buttons])
+        setCounts(ClipboardCountRows(sent:0,applied:0,imageSent:images ? 0 : nil,imageApplied:images ? 0 : nil))
+        for field in [toWindows,toMac] {
+            field.font = .monospacedSystemFont(ofSize:14,weight:.medium)
+        }
+        let counts = NSStackView(views:[toWindows,toMac])
+        counts.orientation = .vertical
+        counts.alignment = .leading
+        counts.spacing = 6
+        let stack = NSStackView(views:[timer,label,detail,counts,buttons])
         stack.orientation = .vertical
         stack.spacing = 16
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -90,13 +172,17 @@ final class SyncWindow: NSObject, NSWindowDelegate {
         let panel = NSWindow(contentRect: content.bounds,
                              styleMask: [.titled,.closable], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
-        panel.title = "NativeKM · 雙向純文字同步"
+        panel.title = files ? "NativeKM · 雙向文字、圖片與單檔同步" : images ? "NativeKM · 雙向文字與圖片同步" : "NativeKM · 雙向純文字同步"
         panel.delegate = self
         panel.contentView = content
         window = panel
         panel.center()
         panel.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
+        if images {
+            print("Clipboard ready: paused")
+            fflush(stdout)
+        }
     }
     func poll() -> SyncControl {
         if window == nil { show() }
@@ -112,15 +198,21 @@ final class SyncWindow: NSObject, NSWindowDelegate {
 }
 
 // Only the explicit live mode calls this. No AppKit object is created by the simulations.
-@MainActor func runLiveTextSync() throws {
+@MainActor func runLiveTextSync(images: Bool = false, files: Bool = false) throws {
     try withDataInterface { link, service in
         try validateHeartbeatPipes(link, dataRead: true)
         let control = try USBControl(siblingOf: service)
         try withReadyControl(control, guardVendor: vendorGuard) {
             let panel = SyncWindow()
+            panel.images = images || files
+            panel.files = files
             defer { panel.close() }
-            let sync = TextSyncLink(port: MacTextPort(), state: panel.poll, pipeStatus: link.loginOutStatus)
-            sync.display = panel.showRemaining
+            let port = MacTextPort()
+            let sync = TextSyncLink(port:port, state:panel.poll, pipeStatus:link.loginOutStatus, images:images ? port : nil, files:files ? port : nil)
+            sync.display = { [weak sync] seconds in
+                if !files { panel.showRemaining(seconds) }
+                if let sync { panel.showCounts(sync) }
+            }
             let probe = LoginProbe(peerFirst: true, status: link.loginOutStatus)
             _ = try monitor(link, dataRead: true, outStatus: link.heartbeatOutStatus,
                             activityMode: true, login: probe, holdAfterLogin: true, sync: sync,
@@ -128,3 +220,65 @@ final class SyncWindow: NSObject, NSWindowDelegate {
         }
     }
 }
+
+extension MacTextPort: FileSyncPort {
+    func checkFrame() throws { try FileFrameGuard.check() }
+
+    func beginCopy(revision: UInt64) throws -> Bool {
+        let types = NSPasteboard.general.types ?? []
+        guard types.contains(.fileURL) || types.contains(FinderCopy.legacy) else { return false }
+        let source = try MainActor.assumeIsolated { try FinderCopy.syncSource(revision:Int(revision)) }
+        copyRevision = revision
+        job = PendingSnapshot(source)
+        return true
+    }
+
+    func pollCopy() throws -> SelectedFile? {
+        guard let job, revision == copyRevision else { throw FinderFailure.source }
+        switch job.current() {
+        case .opening,.reading: return nil
+        case .cancelled: throw SelectionFailure.confirmCancelled
+        case .done(let file): return file
+        case .asking(let size):
+            if dialog == nil {
+                deadline = ProcessInfo.processInfo.systemUptime + 60
+                print("Selected file confirmation pending")
+                fflush(stdout)
+            }
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw SelectionFailure.confirmTimeout }
+            switch decision(job.source.url.path,size:size,sending:true) {
+            case .waiting: break
+            case .decline: throw SelectionFailure.confirmCancelled
+            case .accept:
+                guard revision == copyRevision else { throw SelectionChange.clipboardAfterConfirmation }
+                job.decide(true)
+            }
+            return nil
+        }
+    }
+
+    private func decision(_ path: String, size: Int, sending: Bool) -> ReverseFileLink.Decision {
+        MainActor.assumeIsolated {
+            let panel = dialog ?? ReverseFileApproval()
+            dialog = panel
+            return panel.current(path,size:size,sending:sending)
+        }
+    }
+
+    func approveDownload(_ notice: WindowsFileNotice) -> ReverseFileLink.Decision {
+        decision(notice.path,size:notice.size,sending:false)
+    }
+
+    func publishFile(_ url: URL, revision: Int) throws -> UInt64 {
+        try ReceivedFile.writeLocal(url,revision:revision)
+        return self.revision
+    }
+
+    func closeOffer() {
+        job?.decide(false)
+        job = nil
+        MainActor.assumeIsolated { dialog?.close(); dialog = nil }
+    }
+}
+
+#endif
