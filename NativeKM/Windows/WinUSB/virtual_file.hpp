@@ -29,7 +29,8 @@ inline FILEGROUPDESCRIPTORW describe(const w5::Offer &o){
     f.dwFileAttributes=FILE_ATTRIBUTE_NORMAL;
     f.nFileSizeHigh=DWORD(o.size>>32);
     f.nFileSizeLow=DWORD(o.size);
-    std::copy(o.name.begin(),o.name.end(),f.cFileName);
+    const auto leaf=w5::wideName(o.name);
+    std::copy(leaf.begin(),leaf.end(),f.cFileName);
     return group;
 }
 

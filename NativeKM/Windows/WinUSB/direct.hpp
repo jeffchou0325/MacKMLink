@@ -38,7 +38,7 @@ struct PasteFolder {
     }
     std::wstring target(const w5::Offer &offer)const{
         require(w5::safe(offer.name) && offer.count(),"pasteName");
-        auto result=path+(root?L"":L"\\")+std::wstring(offer.name.begin(),offer.name.end());
+        auto result=path+(root?L"":L"\\")+w5::wideName(offer.name);
         require(result.size()<MAX_PATH,"pasteLength");
         return result;
     }
@@ -305,7 +305,7 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
     ShellClipboard ole;
     using Phase=shellfile::Phase;
     bool published=false;
-    FolderSession folders(!test && approved.load());
+    FolderSession folders(!test);
     state=2;
     std::optional<w5::Deferred> source;
     std::optional<w5::Offer> pending;
@@ -314,7 +314,7 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
     unsigned files=0,clips=0;
     for(uint32_t seq=1;seq<UINT32_MAX;seq++){
         board.check();board.pump();
-        require(!quitting && (test || approved),"residentExit");
+        require(!quitting,"residentExit");
         Bytes b(63);
         link.transfer(0x8b,b,control.deadline);
         auto received=link.completion();
@@ -390,6 +390,8 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
         const bool native=answer==6;
         auto transfer=native?ole.current():nullptr;
         auto kind=native?uint8_t(4):std::max(action,answer);
+        if(!test && preference::safeBoundary(preference::returnRequested(),route,kind,
+                pending.has_value() || source.has_value()))return;
         if(!kind)continue;
         bool send=route==0 && !browsing;
         uint32_t key=uint32_t((uint64_t(id)-1+seq)%UINT32_MAX+1);

@@ -134,6 +134,7 @@ inline void tests(){
     struct Uninit {~Uninit(){OleUninitialize();}} uninit;
     progressTests();
     transferTests();
+    require(!wcscmp(describe({"中文.txt",1}).fgd[0].cFileName,L"中文.txt"),"virtualHan");
     auto large=describe({"Large+1.bin",0x100000013ULL});
     require(large.cItems==1 && large.fgd[0].nFileSizeHigh==1 && large.fgd[0].nFileSizeLow==19,"virtualSize");
     bool refused=false;

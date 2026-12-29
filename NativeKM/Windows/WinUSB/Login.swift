@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 
 enum LoginItem {
     static let label="local.nativekm.resident"
@@ -168,6 +169,37 @@ enum MacVendor {
             exe.path==item.1.appendingPathComponent("Contents/MacOS/"+item.2).path
         }
     }
+    static func canReturn(remote:Bool,busy:Bool,waitingForVendor:Bool)->Bool {
+        !remote && !busy && !waitingForVendor
+    }
+    // The installed vendor App is unsigned. Never launch a different binary
+    // or follow a link, and never accept a path supplied by the USB peer.
+    static func verifiedApp() throws -> URL {
+        let url=home.appendingPathComponent("U3MacKMLink.app")
+        guard let bundle=Bundle(url:url),let exe=bundle.executableURL,
+              matches(bundle.bundleIdentifier,url,exe),bundle.bundleIdentifier==core,
+              exe.resolvingSymlinksInPath().path==exe.path else {throw TrialError.unexpectedInput}
+        let fd=open(exe.path,O_RDONLY|O_NOFOLLOW_ANY|O_CLOEXEC|O_NONBLOCK)
+        guard fd>=0 else {throw TrialError.unexpectedInput}
+        let file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        var st=stat()
+        guard fstat(fd,&st)==0,st.st_mode&S_IFMT==S_IFREG,st.st_nlink==1,
+              st.st_mode & 0o022==0,st.st_size==298592,
+              let bytes=try file.read(upToCount:298592),bytes.count==298592,
+              SHA256.hash(data:bytes).map({String(format:"%02x",$0)}).joined()=="0a1294c17a77cb6df912e4be18d76bd0b085b1ff14b70f33f3c46f08b24b6590"
+        else {throw TrialError.unexpectedInput}
+        return url
+    }
+    static func launchAfterRelease() throws {
+        try vendorGuard()
+        let app=try verifiedApp()
+        let openApp=Process()
+        openApp.executableURL=URL(fileURLWithPath:"/usr/bin/open")
+        openApp.arguments=[app.path]
+        try openApp.run()
+        openApp.waitUntilExit()
+        guard openApp.terminationStatus==0 else {throw TrialError.unexpectedInput}
+    }
     static func request()->Bool {
         var requested=false
         for id in [shell,core] {
@@ -181,6 +213,11 @@ enum MacVendor {
         return requested
     }
     static func test() throws {
+        for mask in 0..<8 {
+            guard canReturn(remote:mask&1 != 0,busy:mask&2 != 0,waitingForVendor:mask&4 != 0)==(mask==0)
+            else {throw TrialError.unexpectedInput}
+        }
+        print("PASS W9 Mac local idle return policy")
         for (id,url,name) in known {
             let exe=url.appendingPathComponent("Contents/MacOS/"+name)
             guard matches(id,url,exe),!matches(id+"x",url,exe),!matches(id,url,nil),

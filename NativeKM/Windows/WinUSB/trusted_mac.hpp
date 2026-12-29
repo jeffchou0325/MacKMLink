@@ -119,7 +119,8 @@ inline void handshake(Session &link,uint32_t id,uint32_t nonce,ULONGLONG deadlin
     auto challenge=frame(id,nonce,0x84,true);
     require(!BCryptGenRandom(nullptr,challenge.data()+13,32,BCRYPT_USE_SYSTEM_PREFERRED_RNG),"trustRandom");
     auto check=[&]{
-        require(w3::consoleReady() && !quitting && GetTickCount64()<deadline,"trustDesktop");
+        require(w3::consoleReady() && !quitting,"trustDesktop");
+        require(GetTickCount64()<deadline,"trustTimeout");
     };
     check();
     link.transfer(10,challenge,deadline);

@@ -42,7 +42,15 @@ struct SelectedFile {
     static func nameRefusal(_ name: String, isDirectory: Bool = false) -> NameRefusal? {
         let allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._-()".utf8
         guard (1...200).contains(name.utf8.count) else { return .length }
-        guard name.utf8.allSatisfy({ allowed.contains($0) || (!isDirectory && $0 == 0x2b) }) else { return .character }
+        guard name.unicodeScalars.allSatisfy({ scalar in
+            let c = scalar.value
+            #if NATIVEKM_W5
+            if !isDirectory && (c == 0x3007 || (0x3400...0x4DBF).contains(c) || (0x4E00...0x9FFF).contains(c)) {
+                return true
+            }
+            #endif
+            return c < 128 && (allowed.contains(UInt8(c)) || (!isDirectory && c == 0x2b))
+        }) else { return .character }
         if name.hasPrefix(".") { return .leadingDot }
         if name.hasPrefix(" ") { return .leadingSpace }
         if name.hasSuffix(".") { return .trailingDot }

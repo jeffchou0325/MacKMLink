@@ -89,7 +89,7 @@ struct PasteProgress {
         if(FAILED(root->FindAllBuildCache(TreeScope_Subtree,all.Get(),cache.Get(),elements.GetAddressOf())) ||
            !elements || FAILED(elements->get_Length(&count)) || count<1 || count>128)return Dialog::unavailable;
         shellfile::CopyEvidence evidence;
-        const std::wstring leaf(tx.offer.name.begin(),tx.offer.name.end());
+        const auto leaf=w5::wideName(tx.offer.name);
         for(int i=0;i<count;i++){
             ComPtr<IUIAutomationElement> element;
             CONTROLTYPEID type=0;

@@ -63,7 +63,6 @@ func alignResident(_ c:FileChannel) throws {
 }
 
 func residentTests() throws {
-    try TrustedMac.test()
     try FolderPage.test()
     for (kind,mode) in [(0xe6,2),(0xf7,0),(0xf6,1),(0xd5,10)] {
         var b=residentPulse(123,77,UInt8(kind),UInt8(mode),kind==0xd5 ? 0:1,true)
@@ -83,10 +82,6 @@ func negotiate(_ channel:FileChannel,kind:UInt8,mode:UInt8) throws {
         guard priorReply(raw,current:id) else {throw TrialError.unexpectedInput}
         print("W6 discarded verified previous startup reply")
         raw=try channel.io([OperationSlot(pipe:4,bytes:BridgeWire.heartbeat)])
-    }
-    if kind==0xe6 && mode==9 && raw.count==63 && raw[12]==0x84 {
-        try TrustedMac.respond(channel,raw)
-        return
     }
     let challenge=clipWord(raw,6)
     guard challenge != 0,raw==residentPulse(id,challenge,kind,mode,1,true) else {throw TrialError.unexpectedInput}
@@ -200,26 +195,6 @@ final class ResidentStatus:NSObject {
         detail.stringValue=detailText
         item.button?.toolTip=status.stringValue+"\n"+detailText
     }
-    private let pairing=NSButton(title:"建立 Mac 配對碼…",target:nil,action:nil)
-    private func refreshPairing(){
-        do {
-            if let key=try TrustedMac.identity(){
-                pairing.title="配對碼 "+TrustedMac.code(key)
-                pairing.isEnabled=false
-            } else {
-                pairing.title="建立 Mac 配對碼…"
-                pairing.isEnabled = !fileInProgress
-            }
-        }catch{
-            pairing.title="無法讀取配對身分"
-            pairing.isEnabled=false
-        }
-    }
-    @objc private func createPairing(){
-        guard !fileInProgress else {return}
-        do {_=try TrustedMac.identity(create:true);refreshPairing()}
-        catch {pairing.title="未建立配對碼，請重新開啟 KM";pairing.isEnabled=false}
-    }
     private let loginButton=NSButton(checkboxWithTitle:"登入時自動啟動 NativeKM",target:nil,action:nil)
     private var loginState=LoginItem.State.conflict
     private func updateLogin(){
@@ -272,6 +247,27 @@ final class ResidentStatus:NSObject {
     }
     let handoff=NSButton(title:"請原廠正常退出…",target:nil,action:nil)
     let exitButton=NSButton(title:"結束 NativeKM",target:nil,action:nil)
+    let vendorReturn=NSButton(title:"本機切回原廠 KMLink…",target:nil,action:nil)
+    private var remoteControl=false
+    private(set) var returning=false
+    private var canReturn:Bool {
+        MacVendor.canReturn(remote:remoteControl,busy:fileInProgress,waitingForVendor:!handoff.isHidden)
+    }
+    @objc private func returnLocal(){
+        guard canReturn,!quit else {return}
+        popover.performClose(nil)
+        let alert=NSAlert()
+        alert.messageText="要在本機結束 NativeKM 並開啟原廠 KMLink 嗎？另一端須分別切換。"
+        alert.addButton(withTitle:"取消");alert.addButton(withTitle:"切回原廠")
+        guard alert.runModal() == .alertSecondButtonReturn,canReturn else {return}
+        guard (try? MacVendor.verifiedApp()) != nil else {
+            let failure=NSAlert()
+            failure.messageText="無法確認原廠版本，已取消切換。"
+            failure.runModal();return
+        }
+        returning=true
+        quit=true
+    }
     var quit=false
 
     override init(){
@@ -292,12 +288,12 @@ final class ResidentStatus:NSObject {
         status.frame=NSRect(x:16,y:212,width:318,height:24)
         detail.frame=NSRect(x:16,y:153,width:318,height:55)
         detail.textColor = .secondaryLabelColor
-        pairing.frame=NSRect(x:10,y:111,width:330,height:30)
-        pairing.target=self;pairing.action=#selector(createPairing)
-        loginButton.frame=NSRect(x:16,y:83,width:318,height:26)
+        loginButton.frame=NSRect(x:16,y:117,width:318,height:26)
         loginButton.target=self;loginButton.action=#selector(toggleLogin)
-        serviceButton.frame=NSRect(x:10,y:48,width:330,height:32)
+        serviceButton.frame=NSRect(x:10,y:82,width:330,height:32)
         serviceButton.target=self;serviceButton.action=#selector(manageService)
+        vendorReturn.frame=NSRect(x:10,y:46,width:330,height:32)
+        vendorReturn.target=self;vendorReturn.action=#selector(returnLocal)
         handoff.frame=NSRect(x:10,y:10,width:148,height:32)
         handoff.target=self;handoff.action=#selector(releaseVendor)
         exitButton.frame=NSRect(x:202,y:10,width:138,height:32)
@@ -306,7 +302,7 @@ final class ResidentStatus:NSObject {
         meter.style = .bar
         meter.isIndeterminate=false
         meter.minValue=0;meter.maxValue=1;meter.isHidden=true
-        for view in [status,detail,pairing,loginButton,serviceButton,handoff,exitButton,meter] as [NSView] {controller.view.addSubview(view)}
+        for view in [status,detail,loginButton,serviceButton,vendorReturn,handoff,exitButton,meter] as [NSView] {controller.view.addSubview(view)}
         popover.behavior = .transient
         popover.animates=false
         popover.contentViewController=controller
@@ -324,12 +320,16 @@ final class ResidentStatus:NSObject {
         connectionHint=message
         refreshDetail()
         if !vendor {handoff.title="請原廠正常退出…";handoff.isEnabled=true}
+        remoteControl=remote
         handoff.isHidden = !vendor
+        vendorReturn.isEnabled=canReturn
+        if vendor {item.button?.title="KM 原廠"}
+        else if item.button?.title=="KM 原廠" {item.button?.title="KM"}
     }
     @objc func toggle(){
         guard let button=item.button else {return}
         if popover.isShown {popover.performClose(nil)}
-        else {refreshPairing();updateLogin();updateServiceButton();popover.show(relativeTo:button.bounds,of:button,preferredEdge:.minY)}
+        else {vendorReturn.isEnabled=canReturn;updateLogin();updateServiceButton();popover.show(relativeTo:button.bounds,of:button,preferredEdge:.minY)}
     }
     @objc func stop(){quit=true;popover.performClose(nil)}
     @objc func releaseVendor(){
@@ -459,6 +459,14 @@ final class ResidentStatus:NSObject {
             default: reason="目前已回到 Mac，正在重新檢查 Windows 和 USB。檔案不會自動重送。"
             }
             wait?.wait(reason,Double(failures))
+        }
+    }
+    if wait?.returning==true {
+        do {try MacVendor.launchAfterRelease()}
+        catch {
+            let alert=NSAlert()
+            alert.messageText="已釋放 USB，請確認原廠 KMLink 是否已開啟。"
+            alert.runModal()
         }
     }
 }

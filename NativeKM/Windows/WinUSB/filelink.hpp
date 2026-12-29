@@ -17,10 +17,22 @@ namespace km::w6 {
     void preparation(Session &,uint32_t,uint8_t,bool,std::atomic<int> &);
 }
 namespace km::w5 {
+inline std::wstring wideName(const std::string &s){
+    return clip::unicode(Bytes(s.begin(),s.end()));
+}
+inline std::string wireName(const std::wstring &leaf){
+    auto bytes=clip::utf8(leaf);
+    return std::string(bytes.begin(),bytes.end());
+}
 inline bool safe(const std::string &s){
     if(s.empty() || s.size()>200 || s.front()=='.' || s.front()==' ' ||
-       s.back()=='.' || s.back()==' ' ||
-       s.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._-()+")!=std::string::npos)return false;
+       s.back()=='.' || s.back()==' ')return false;
+    try{
+        for(auto c:wideName(s)){
+            if(c==0x3007 || (c>=0x3400 && c<=0x4DBF) || (c>=0x4E00 && c<=0x9FFF))continue;
+            if(!wcschr(L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._-()+",c))return false;
+        }
+    }catch(const Failure &){return false;}
     auto stem=s.substr(0,s.find('.'));
     while(!stem.empty() && stem.back()==' ')stem.pop_back();
     for(auto &c:stem)if(c>='a' && c<='z')c=char(c-32);
@@ -43,11 +55,11 @@ struct Offer {
         b.push_back(uint8_t(name.size()));
         b.insert(b.end(),name.begin(),name.end());
         for(int i=7;i>=0;i--)b.push_back(uint8_t(size>>(8*i)));
-        for(auto c:name){b.push_back(uint8_t(c));b.push_back(0);}
+        for(auto c:wideName(name)){b.push_back(uint8_t(c));b.push_back(uint8_t(c>>8));}
         return b;
     }
     static Offer decode(const Bytes &b){
-        require(b.size()>=20 && b.size()==17u+3u*b[8],"metadata");
+        require(b.size()>=20 && b[8] && b[8]<=200 && b.size()>=19u+b[8] && b.size()<=17u+3u*b[8],"metadata");
         Offer o{std::string(b.begin()+9,b.begin()+9+b[8]),word(b.data())|(uint64_t(word(b.data()+4))<<32)};
         require(o.body()==b,"metadataMismatch");
         return o;
@@ -140,7 +152,7 @@ struct Stage {
     }
     void finish(const Offer &o){
         require(safe(o.name) && regular(h)==o.size && FlushFileBuffers(h),"size");
-        const std::wstring leaf(o.name.begin(),o.name.end());
+        const auto leaf=wideName(o.name);
         auto finalName=root+L"\\"+leaf;
         BY_HANDLE_FILE_INFORMATION before{},after{};
         systemCheck(GetFileInformationByHandle(h,&before),"identity");
@@ -427,7 +439,7 @@ inline Deferred inspectCopy(clip::Board &board){
     local(path);
     require(selectedLocal(foreground,path) && rev==board.revision(),"selectionMismatch");
     auto leaf=path.substr(path.find_last_of(L'\\')+1);
-    for(auto ch:leaf){require(ch<=127,"fileName");o.name.push_back(char(ch));}
+    o.name=wireName(leaf);
     require(safe(o.name),"fileName");
     result.file=std::make_unique<Handle>(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
     o.size=regular(result.file->h);
@@ -664,6 +676,25 @@ inline void tests(){
     require(discardable(prior,32) && !discardable(prior,31) && discardable(Bytes(frameSize),31),"prior");
     prior.back()^=1;
     require(!discardable(prior,32),"badEnvelope");
+    const Bytes expectedHan{1,0,0,0,0,0,0,0,3,0xE4,0xB8,0xAD,0,0,0,0,0,0,0,1,0x2D,0x4E};
+    require(Offer{"中",1}.body()==expectedHan && Offer::decode(expectedHan).name=="中","hanWire");
+    for(size_t i=0;i<expectedHan.size();i++){
+        auto bad=expectedHan;bad[i]^=1;
+        bool rejected=false;
+        try{Offer::decode(bad);}catch(const Failure &){rejected=true;}
+        require(rejected,"hanMismatch");
+    }
+    const auto limitName=wireName(std::wstring(66,L'文')+L"ab");
+    require(safe(limitName) && !safe(limitName+"a") && !safe(std::string("a\0b",3)),"hanBounds");
+    for(auto s:{"中/文","中\\文","中:文","中\u202E文","CON.中文","中文.","\xC0\xAF"})require(!safe(s),"unsafeHan");
+    {
+        Stage staged;
+        staged.append({1});
+        const std::wstring leaf=L"報告+测试 (1).pdf";
+        staged.finish(Offer::decode(Offer{wireName(leaf),1}.body()));
+        require(staged.path==staged.root+L"\\"+leaf && readAt(staged.h,0,1)==Bytes{1},"hanDisk");
+    }
+    puts("PASS W5 windows Han filename, dual encoding and disk");
     Offer a{"A+1.exe",4294967313ULL};
     auto b=a.body();
     require(Offer::decode(b).size==a.size,"size64");

@@ -19,12 +19,12 @@ struct FileOffer: Equatable {
         let le = (0..<8).map { UInt8(truncatingIfNeeded:size >> ($0*8)) }
         var b = le + [UInt8(name.utf8.count)] + name.utf8
         b += le.reversed()
-        for c in name.utf8 { b += [c,0] }
+        for c in name.utf16 { b += [UInt8(truncatingIfNeeded:c),UInt8(c >> 8)] }
         return b
     }
     static func decode(_ b: [UInt8]) throws -> Self {
-        guard b.count >= 20, b.count == 17+3*Int(b[8]),
-              let name=String(bytes:b.dropFirst(9).prefix(Int(b[8])),encoding:.ascii),
+        guard b.count >= 20, b[8] > 0, b[8] <= 200, b.count >= 19+Int(b[8]), b.count <= 17+3*Int(b[8]),
+              let name=String(bytes:b.dropFirst(9).prefix(Int(b[8])),encoding:.utf8),
               let n=Int(exactly:b.prefix(8).reversed().reduce(UInt64(0)) { ($0<<8)|UInt64($1) })
         else { throw W5Error.metadata }
         let offer=Self(name:name,size:n)
@@ -329,6 +329,24 @@ func fileTests() throws {
     guard op.pipe==1,op.capacity==Fragment.frameSize+32,
           joined.prefix(Fragment.frameSize).elementsEqual(frame.bytes),
           joined.suffix(32).elementsEqual(SHA256.hash(data:Data(frame.bytes))) else {throw W5Error.fixture}
+    let han=FileOffer(name:"中",size:1)
+    let expected:[UInt8]=[1,0,0,0,0,0,0,0,3,0xE4,0xB8,0xAD,0,0,0,0,0,0,0,1,0x2D,0x4E]
+    let limit=String(repeating:"文",count:66)+"ab"
+    guard try han.body()==expected, try FileOffer.decode(expected)==han,
+          SelectedFile.validName(limit), !SelectedFile.validName(limit+"a") else {throw W5Error.fixture}
+    for i in expected.indices {
+        var bad=expected;bad[i]^=1
+        if (try? FileOffer.decode(bad)) != nil {throw W5Error.fixture}
+    }
+    for name in ["中/文","中\\文","中:文","中\u{202E}文","中\0文","CON.中文","中文."] {
+        guard !SelectedFile.validName(name) else {throw W5Error.fixture}
+    }
+    let chinese=FileOffer(name:"報告+测试 (1).pdf",size:1)
+    let staged=try Stage()
+    try staged.append([1])
+    try staged.finish(FileOffer.decode(chinese.body()))
+    guard staged.leaf==chinese.name, try staged.read(0,1)==[1] else {throw W5Error.fixture}
+    print("PASS W5 mac Han filename, dual encoding and disk")
     let a=FileOffer(name:"A+1.exe",size:4294967313)
     let b=try a.body()
     guard try FileOffer.decode(b)==a else {throw W5Error.fixture}

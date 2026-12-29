@@ -3,7 +3,6 @@
 #include "vendor_login.hpp"
 #include "shell_transfer.hpp"
 #include "cliplink.hpp"
-#include "trusted_mac.hpp"
 #include <atomic>
 #include <thread>
 #include <future>
@@ -25,8 +24,20 @@ inline bool validStart(const Bytes &b,uint8_t kind){
     return id && (mode==2 || ((kind==0xe6 || kind==0xf6) && mode==9) || (kind==0xe6 ? mode==6 || mode==7 : mode<=1)) &&
            b==packet(id,0,kind,mode,0,false);
 }
+// Local diagnostics only. Never include key material or remote data in tray labels.
+enum class LinkStep { idle, open, hello };
+inline std::atomic<LinkStep> lastFailure{LinkStep::idle};
+inline const wchar_t *linkLabel(int connection,LinkStep issue){
+    const wchar_t *labels[]={L"等待 USB 或 Mac",L"請先退出原廠 KMLink",L"已連線",L"單檔傳輸",L"等待本機桌面解鎖"};
+    if(connection==0 && issue==LinkStep::open)return L"無法開啟 USB，請檢查裝置及 WinUSB 權限";
+    if(connection==0 && issue==LinkStep::hello)return L"未收到有效的 Mac 連線請求";
+    return labels[connection];
+}
 inline void tests(){
-    trust::tests();
+    require(!wcscmp(linkLabel(1,LinkStep::open),L"請先退出原廠 KMLink") &&
+            !wcscmp(linkLabel(4,LinkStep::hello),L"等待本機桌面解鎖") &&
+            wcscmp(linkLabel(0,LinkStep::hello),linkLabel(0,LinkStep::open))!=0,"linkHint");
+    puts("PASS W9 direct USB vendor, desktop and handshake diagnostics");
     vendorLogin::tests();
     for(auto m:{2,6,7}){
         auto b=packet(17,0,0xe6,uint8_t(m),0,false);
@@ -104,7 +115,6 @@ inline void appendShellTrace(HMENU menu){
     }
 }
 inline std::atomic<bool> allowFolders{false};
-inline std::atomic<bool> approved{false};
 // One atomic snapshot: direction and fraction cannot refer to different frames.
 // Only the tray thread creates or paints windows. The USB loop never waits on it.
 inline std::atomic<int> progressValue{0};
@@ -198,42 +208,142 @@ struct ProgressView {
         hideAt=step>=101?GetTickCount64()+6000:0;
     }
 };
-// Voluntary close for the verified, same-session OTi application window only.
-// Fail closed on an unknown install or a hidden/background-only launcher.
-inline BOOL CALLBACK closeOTi(HWND window,LPARAM context){
-    if(!IsWindowVisible(window) || GetWindow(window,GW_OWNER))return TRUE;
-    DWORD pid=0,sid=0;
-    GetWindowThreadProcessId(window,&pid);
-    if(!pid || !ProcessIdToSessionId(pid,&sid) || sid!=WTSGetActiveConsoleSessionId())return TRUE;
-    Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));
+// SmartData has a tray command owner even when it has no visible main window.
+// Ask only after local consent. The resident loop still waits for vendorActive()==false.
+namespace handoff {
+constexpr UINT iconId=0x543,exitId=0x8004;
+enum class Result { idle, ambiguous, unavailable, changed, denied, pending, stillRunning, released };
+inline Result result=Result::idle; // tray thread only
+inline ULONGLONG sentAt=0;
+struct Search {
+    HWND window=nullptr;
+    DWORD pid=0;
+    unsigned count=0;
+};
+inline BOOL CALLBACK collect(HWND w,LPARAM param){
+    wchar_t cls[128]{};
+    if(!GetClassNameW(w,cls,128) || wcscmp(cls,L"SmartKMCCableWinClass"))return TRUE;
+    auto &found=*reinterpret_cast<Search*>(param);
+    ++found.count;
+    found.window=w;
+    GetWindowThreadProcessId(w,&found.pid);
+    return TRUE;
+}
+inline bool trayOwner(HWND w,DWORD pid){
+    DWORD owner=0,sid=0;
+    if(!w || !pid || !GetWindowThreadProcessId(w,&owner) || owner!=pid ||
+       !ProcessIdToSessionId(pid,&sid) || sid!=WTSGetActiveConsoleSessionId() ||
+       GetWindow(w,GW_OWNER) || !IsWindowEnabled(w))return false;
+    NOTIFYICONIDENTIFIER icon{};
+    icon.cbSize=sizeof(icon);icon.hWnd=w;icon.uID=iconId;
+    RECT rect{};
+    return Shell_NotifyIconGetRect(&icon,&rect)==S_OK && !IsRectEmpty(&rect);
+}
+template<class Check,class Send>
+inline Result dispatch(const Search &found,Check check,Send send){
+    if(found.count!=1 || !found.pid || !found.window)return Result::ambiguous;
+    if(!check())return Result::changed;
+    return send(found.window,WM_COMMAND,MAKEWPARAM(exitId,0),0)?Result::pending:Result::denied;
+}
+inline Result request(){
+    Search found;
+    if(!EnumWindows(collect,reinterpret_cast<LPARAM>(&found)) || found.count!=1)return Result::ambiguous;
+    if(!trayOwner(found.window,found.pid))return Result::unavailable;
+    Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,found.pid));
     wchar_t path[MAX_PATH]{};DWORD n=MAX_PATH;
-    if(!process.h || !QueryFullProcessImageNameW(process.h,0,path,&n))return TRUE;
-    if(_wcsicmp(path,reinterpret_cast<const wchar_t*>(context)))return TRUE;
-    DWORD current=0;
-    GetWindowThreadProcessId(window,&current);
-    if(current==pid)PostMessageW(window,WM_CLOSE,0,0);
-    return FALSE;
+    auto expected=vendorLogin::executable();
+    if(!process.h || !QueryFullProcessImageNameW(process.h,0,path,&n) ||
+       _wcsicmp(path,expected.c_str()))return Result::changed;
+    w5::local(expected);
+    Handle binary(CreateFileW(expected.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
+    vendorLogin::verify(binary.h);
+    return dispatch(found,[&]{
+        Search again;
+        return w3::consoleReady() && state==1 && !quitting &&
+            EnumWindows(collect,reinterpret_cast<LPARAM>(&again)) && again.count==1 &&
+            again.window==found.window && again.pid==found.pid &&
+            WaitForSingleObject(process.h,0)==WAIT_TIMEOUT && trayOwner(found.window,found.pid);
+    },PostMessageW);
+}
+inline Result observe(Result previous,bool active,ULONGLONG elapsed){
+    if(previous!=Result::pending && previous!=Result::stillRunning)return previous;
+    if(!active)return Result::released;
+    return elapsed>=15000?Result::stillRunning:Result::pending;
+}
+inline void append(HMENU menu){
+    if(result==Result::pending || result==Result::stillRunning){
+        try{result=observe(result,vendorActive(),GetTickCount64()-sentAt);}
+        catch(...){result=Result::unavailable;}
+    }
+    if(result==Result::released && state==1)result=Result::idle;
+    const wchar_t *labels[]={L"",L"找不到唯一的原廠控制視窗",L"無法確認原廠系統匣圖示",
+        L"原廠版本、路徑或視窗不符",L"Windows 拒絕退出請求",
+        L"已送出退出請求，請查看原廠確認框",L"原廠仍在執行，請檢查原廠系統匣",
+        L"原廠已退出，請查看連線狀態"};
+    if(result!=Result::idle)AppendMenuW(menu,MF_STRING|MF_DISABLED,0,labels[static_cast<unsigned>(result)]);
+    if(state==1 && result!=Result::pending)
+        AppendMenuW(menu,MF_STRING,2,L"請原廠正常退出");
+}
+inline void tests(){
+    Search found{reinterpret_cast<HWND>(UINT_PTR(42)),123,1};
+    int sent=0;
+    auto post=[&](HWND w,UINT msg,WPARAM wp,LPARAM lp){
+        require(w==found.window && msg==WM_COMMAND && wp==0x8004 && !lp,"exitCommand");
+        return ++sent==1;
+    };
+    auto ok=[]{return true;};
+    for(unsigned count:{0u,2u}){
+        found.count=count;
+        require(dispatch(found,ok,post)==Result::ambiguous,"exitAmbiguous");
+    }
+    found.count=1;
+    require(dispatch(found,[]{return false;},post)==Result::changed && sent==0,"exitChanged");
+    require(dispatch(found,ok,post)==Result::pending && dispatch(found,ok,post)==Result::denied && sent==2,"exitSend");
+    require(observe(Result::pending,true,14999)==Result::pending &&
+            observe(Result::pending,true,15000)==Result::stillRunning &&
+            observe(Result::stillRunning,false,15001)==Result::released && sent==2,"exitWait");
+    puts("PASS SmartData synthetic tray exit, identity refusal, failed post, timeout and release");
+}
 }
 inline void requestHandoff(){
-    if(!w3::consoleReady() || MessageBoxW(nullptr,L"請先確認原廠未在傳檔。要請原廠正常退出嗎？",
-            L"NativeKM",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return;
-    try{
-        auto expected=vendorLogin::executable();
-        w5::local(expected);
-        EnumWindows(closeOTi,reinterpret_cast<LPARAM>(expected.c_str()));
-    }catch(const Failure &){return;}
+    if(!w3::consoleReady() || state!=1 || handoff::result==handoff::Result::pending ||
+       MessageBoxW(nullptr,L"請先確認原廠未在傳檔。要請原廠正常退出嗎？",
+                   L"NativeKM",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return;
+    try{handoff::result=handoff::request();handoff::sentAt=GetTickCount64();}
+    catch(...){handoff::result=handoff::Result::changed;}
+}
+namespace preference {
+inline std::atomic<ULONGLONG> returnUntil{0};
+inline bool returnRequested(){return GetTickCount64()<returnUntil.load();}
+struct Notice {
+    bool shown=false;
+    bool due(bool blocked,bool unlocked){
+        if(!blocked || !unlocked || shown)return false;
+        shown=true;
+        return true;
+    }
+};
+inline bool safeBoundary(bool requested,unsigned route,unsigned action,bool pending){
+    return requested && !route && !action && !pending;
+}
+inline void tests(){
+    Notice n;
+    require(!n.due(true,false) && !n.due(false,true) &&
+            n.due(true,true) && !n.due(true,true),"priorityNotice");
+    require(safeBoundary(true,0,0,false) && !safeBoundary(false,0,0,false) &&
+            !safeBoundary(true,1,0,false) && !safeBoundary(true,0,4,false) &&
+            !safeBoundary(true,0,0,true),"vendorBoundary");
+    puts("PASS W9 one-shot notice and idle return gate");
+}
+
 }
 inline LRESULT CALLBACK trayProc(HWND w,UINT msg,WPARAM a,LPARAM b){
     if(msg==WM_APP+1 && (b==WM_RBUTTONUP || b==WM_LBUTTONUP)){
         auto menu=CreatePopupMenu();
         if(!menu)return 0;
-        const wchar_t *labels[]={L"等待 USB 或 Mac",L"請先退出原廠 KMLink",L"已連線",L"單檔傳輸",L"等待本機桌面解鎖"};
-        const auto pairing=trust::snapshot();
-        const auto hint=pairing.mode==trust::Mode::pinned?L"等待已信任的 Mac 驗證":
-            pairing.mode==trust::Mode::confirm?L"請核對兩端配對碼":
-            pairing.mode==trust::Mode::pairing?L"正在等待 Mac 配對碼":
-            pairing.mode==trust::Mode::blocked?L"配對資料無法讀取":L"尚未允許連線";
-        AppendMenuW(menu,MF_STRING|MF_DISABLED,0,approved?labels[state.load()]:hint);
+        const auto connection=state.load();
+        AppendMenuW(menu,MF_STRING|MF_DISABLED,0,linkLabel(connection,lastFailure.load()));
         const wchar_t *pasteLabels[]={L"",L"單檔：等待桌面或資料夾取得焦點",L"單檔：桌面已就緒，請按 Ctrl+V",
             L"單檔：資料夾已就緒，請按 Ctrl+V",L"單檔：Ctrl+V 註冊失敗",L"單檔：剪貼簿已變更，已取消",
             L"單檔：已收到 Ctrl+V",L"單檔：已驗證並寫入目的檔",L"單檔：切回前未收到 Ctrl+V",L"單檔：傳輸中斷",
@@ -243,28 +353,32 @@ inline LRESULT CALLBACK trayProc(HWND w,UINT msg,WPARAM a,LPARAM b){
         if(lastPaste!=PasteStatus::idle)AppendMenuW(menu,MF_STRING|MF_DISABLED,0,pasteLabels[static_cast<unsigned>(lastPaste)]);
         appendShellTrace(menu);
         pasteMenu::appendStatus(menu);
-        if(state==2 && approved)AppendMenuW(menu,MF_STRING|(allowFolders?MF_CHECKED:MF_UNCHECKED),
+        if(state==2)AppendMenuW(menu,MF_STRING|(allowFolders?MF_CHECKED:MF_UNCHECKED),
             4,L"允許 Mac 瀏覽本機資料夾及傳入檔案（本次連線）");
         pasteMenu::appendRegistration(menu);
         const auto loginBefore=loginStatus();
         appendLogin(menu,loginBefore);
         const auto vendorBefore=vendorLogin::status();
         vendorLogin::append(menu,vendorBefore);
-        trust::append(menu,pairing);
-        if(!approved && pairing.mode==trust::Mode::manual)AppendMenuW(menu,MF_STRING,3,L"允許本次登入連線與同步");
-        if(state==1)AppendMenuW(menu,MF_STRING,2,L"請原廠正常退出");
+        handoff::append(menu);
+        if(preference::returnRequested())AppendMenuW(menu,MF_STRING,14,L"取消等待釋放 USB");
+        if(connection!=3 && !preference::returnRequested())
+            AppendMenuW(menu,MF_STRING,13,L"閒置時釋放 USB 並結束 NativeKM…");
         AppendMenuW(menu,MF_STRING,1,L"結束 NativeKM");
         POINT pt{};GetCursorPos(&pt);SetForegroundWindow(w);
         int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,pt.x,pt.y,0,w,nullptr);
         DestroyMenu(menu);
-        if(choice>=9 && choice<=12)trust::choose(w,choice,pairing);
         if(choice==8)vendorLogin::choose(w,vendorBefore);
         if(choice==7 && w3::consoleReady())toggleLogin(w,loginBefore);
         if(choice==5 || choice==6)pasteMenu::handleRegistration(w,choice);
-        if(choice==4 && state==2 && approved && w3::consoleReady())allowFolders=!allowFolders;
-        if(choice==3 && w3::consoleReady() && trust::snapshot().mode==trust::Mode::manual)approved=true;
+        if(choice==4 && state==2 && w3::consoleReady())allowFolders=!allowFolders;
         if(choice==2 && state==1)requestHandoff();
-        if(choice==1)quitting=true;
+        if(choice==14)preference::returnUntil=0;
+        if(choice==13 && state!=3 && w3::consoleReady() &&
+           MessageBoxW(w,L"請先完成傳輸並將控制權切回 Mac。要在閒置時釋放 USB 並結束 NativeKM 嗎？最多等候 30 秒。不會自動開啟原廠程式。",
+              L"NativeKM",MB_YESNO|MB_DEFBUTTON2)==IDYES && w3::consoleReady() && state!=3)
+            preference::returnUntil=GetTickCount64()+30000;
+        if(choice==1){preference::returnUntil=0;quitting=true;}
         return 0;
     }
     if(msg==WM_CLOSE){quitting=true;return 0;}
@@ -290,8 +404,20 @@ inline void tray(){
     }
     MSG msg{};
     ProgressView display;
+    preference::Notice notice;
+    ULONGLONG pollAt=0;
     while(!quitting){
         display.tick();
+        if(!notice.shown && state==1 && GetTickCount64()>=pollAt){
+            pollAt=GetTickCount64()+1500;
+            if(notice.due(true,w3::consoleReady())){
+                auto alert=icon;
+                alert.uFlags=NIF_INFO;alert.dwInfoFlags=NIIF_INFO;
+                wcscpy_s(alert.szInfoTitle,L"NativeKM 正在等待原廠退出");
+                wcscpy_s(alert.szInfo,L"請確認沒有傳檔，再從系統匣選「請原廠正常退出」。");
+                Shell_NotifyIconW(NIM_MODIFY,&alert);
+            }
+        }
         if(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
         else Sleep(40);
     }
@@ -319,37 +445,36 @@ inline void preparation(Session &link,uint32_t id,uint8_t mode,bool test,std::at
     throw Failure{"prepareTimeout",0};
 }
 #include "direct.hpp"
-inline void run(uint32_t testSeed=0,bool desktop=false,bool directTest=false){
+inline void run(uint32_t testSeed=0,bool desktop=false,bool directTest=false,bool configureLogin=false){
     bool test=testSeed!=0;
     uint8_t kind=test?(desktop?0xf7:0xf6):0xe6;
     Handle mutex(CreateMutexW(nullptr,FALSE,L"Local\\NativeKM.W6"));
     require(mutex.h && GetLastError()!=ERROR_ALREADY_EXISTS,"residentBusy");
     std::thread ui;
-    if(!test && approved)initializeLogin();
-    if(!test){trust::load();if(trust::snapshot().mode!=trust::Mode::manual)approved=false;ui=std::thread(tray);}
+    if(!test && configureLogin)initializeLogin();
+    if(!test)ui=std::thread(tray);
     struct Join {std::thread &t;~Join(){if(t.joinable()){quitting=true;t.join();}}} join{ui};
     uint32_t last=0;
     bool inject=test && !desktop;
     unsigned phase=0;
     clip::PendingHello pending;
     while(!quitting){
+        if(!test && preference::returnRequested())break;
         clip::PulseProgress progress;
         auto incoming=std::move(pending);
         pending={};
         const char *stage="open";
+        auto step=LinkStep::open;
         try{
-            const auto auth=test?trust::Snapshot{}:trust::snapshot();
-            const bool challenge=auth.mode==trust::Mode::pairing || auth.mode==trust::Mode::pinned;
-            if(!test && auth.mode!=trust::Mode::manual)approved=false;
-            if(!test && !approved && !challenge){Sleep(200);continue;}
-            if(!test && !w3::consoleReady()){state=4;Sleep(1000);continue;}
-            if(vendorActive()){state=1;Sleep(1000);continue;}
+            if(!test && !w3::consoleReady()){lastFailure=LinkStep::idle;state=4;Sleep(1000);continue;}
+            if(vendorActive()){lastFailure=LinkStep::idle;state=1;Sleep(1000);continue;}
             state=0;
             Session link(locate(),false);
             if(test && !last){puts("READY NativeKM USB");fflush(stdout);}
             auto deadline=GetTickCount64()+10000;
             Bytes b(63);
             stage="hello";
+            step=LinkStep::hello;
             if(!test && !incoming.bytes.empty() && GetTickCount64()<incoming.deadline){
                 b=std::move(incoming.bytes);
                 deadline=incoming.deadline;
@@ -370,19 +495,13 @@ inline void run(uint32_t testSeed=0,bool desktop=false,bool directTest=false){
                 else if(test)require(mode==std::array<uint8_t,4>{2,0,1,2}[phase],"residentPhase");
                 uint32_t nonce=0;
                 require(!BCryptGenRandom(nullptr,reinterpret_cast<PUCHAR>(&nonce),4,BCRYPT_USE_SYSTEM_PREFERRED_RNG) && nonce,"nonce");
-                if(challenge){
-                    require(!test && mode==9 && kind==0xe6,"trustMode");
-                    trust::handshake(link,id,nonce,deadline,auth);
-                    approved=true;
-                    break;
-                }
                 b=packet(id,nonce,kind,mode,1,true);
                 link.transfer(10,b,deadline);
                 link.transfer(0x8b,b,deadline);
                 if(b==packet(id,nonce,kind,mode,2,false))break;
             }
-            require(!quitting && (test || (approved && w3::consoleReady() &&
-                trust::snapshot().mode==auth.mode)),"residentExit");
+            require(!quitting && (test || w3::consoleReady()),"residentExit");
+            lastFailure=step=LinkStep::idle;
             last=id;
             if(mode==9){
                 w5::alignChannel(link,id,9);
@@ -415,10 +534,15 @@ inline void run(uint32_t testSeed=0,bool desktop=false,bool directTest=false){
             printf("W6 windows stopped stage=%s pulses=%u reason=%s error=%lu\n",stage,progress.received,error.where,error.code);
             fflush(stdout);
             if(test)throw;
+            if(preference::returnRequested())break;
+            lastFailure=step;
             state=0;
             printf("W6 waiting reason=%s error=%lu\n",error.where,error.code);fflush(stdout);
             Sleep(1000);
         }
     }
+    // Join stops the tray after Session has released WinUSB. Never launch
+    // SmartData here: its watchdog can repeatedly request elevation.
+
 }
 }

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>NativeKM</string>
+	<key>CFBundleExecutable</key>
+	<string>NativeKM</string>
+	<key>CFBundleIconFile</key>
+	<string>NativeKM.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.nativekm.w6</string>
+	<key>CFBundleName</key>
+	<string>NativeKM</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>9.0.1</string>
+	<key>CFBundleVersion</key>
+	<string>9.0.1</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>傳送到 Windows…</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>sendToWindows</string>
+			<key>NSPortName</key>
+			<string>NativeKM</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.file-url</string>
+			</array>
+		</dict>
+	</array>
+	<key>NativeKMBuild</key>
+	<string>A3C5F16B4B</string>
+</dict>
+</plist>

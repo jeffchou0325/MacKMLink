@@ -66,7 +66,6 @@ static void vectorTest(uint32_t id){
         require(bool(dst.write(reinterpret_cast<char*>(reply.data()),frameSize)),"writeFixture");
     }
     dst.close();
-    w6::trust::vectorTest(src,id);
     require(src.peek()==EOF && !src.bad() && bool(dst),"fileSize");
     puts("PASS windows synthetic frames=3");
 }
@@ -80,7 +79,7 @@ int main(int argc,char **argv){
         if(argc==2 && (!strcmp(argv[1],"--enable-login") || !strcmp(argv[1],"--disable-login"))){
             w6::loginAt(w6::known(FOLDERID_Startup),!strcmp(argv[1],"--enable-login"));return 0;
         }
-        if(argc==1 || (argc==2 && !strcmp(argv[1],"--resident"))){w6::approved=true;w6::run();return 0;}
+        if(argc==1 || (argc==2 && !strcmp(argv[1],"--resident"))){w6::run(0,false,false,true);return 0;}
         if(argc==2 && !strcmp(argv[1],"--login-resident")){w6::run();return 0;}
         require(argc==2 || argc==3,"argument");
         std::string mode=argv[1];
@@ -149,7 +148,7 @@ int main(int argc,char **argv){
             w2::tests();
             w3::tests();
             clip::tests();
-            w5::tests();w6::tests();w6::loginTests();w6::pasteTests();w6::pasteMenu::tests();w6::folderTests();shellfile::tests();
+            w5::tests();w6::tests();w6::handoff::tests();w6::preference::tests();w6::loginTests();w6::pasteTests();w6::pasteMenu::tests();w6::folderTests();shellfile::tests();
             std::vector<uint8_t> b={9,2,46,0,1,1,0,128,50,9,4,5,0,4,255,0,0,0};
             for(int a:{8,137,10,139})b.insert(b.end(),{7,5,uint8_t(a),2,0,2,0});
             require(valid(parseConfig(b.data(),b.size())),"fixture");

@@ -4,7 +4,13 @@
 
 日常使用 [Builds/Mac/NativeKM.app](Builds/Mac/NativeKM.app/) 及 [Builds/Windows/NativeKM.exe](Builds/Windows/NativeKM.exe)。版號見 [VERSION.txt](Builds/VERSION.txt)，原始套件見 [Archive](Builds/Archive/)。以下 Latest 和雜湊目錄均為當時部署紀錄。
 
-## 目前研發測試環境（2026-12-27）
+## 9.0.1 驗收（2026-12-29）
+
+- Mac 和 darkroom-win 已部署 9.0.1。Windows 執行檔 SHA-256 前綴 A3C5F16B4B，完整值見 [Builds/SHA256SUMS](Builds/SHA256SUMS)。免配對、無傳輸加密，限可信任的直連對端。
+- 換版前以中文檔名測試版 17DC7D2690 驗收雙向 USB 鍵盤貼上。Mac 傳出 16,777,233 bytes，Windows 傳出 1,048,593 bytes，檔名、大小及 SHA-256 均相符。正式版由使用者確認中文檔名專用右鍵貼上成功。
+- 兩端登入項已核對，未登出測試。darkroom-win 備份並停用個人 CS Dispatch。Windows 和 Mac 分別拔插一次後自動重連，監測未見原廠程序，使用者確認兩輪 F1 及鍵鼠正常。公司環境仍待驗收。
+
+## 歷史研發測試環境（2026-12-27）
 
 - 2026-12-27T23:02:33+0800 僅 Mac 已正式部署 7.0.11（NativeKM-W7-9380806A74-051D489474），以 NativeKM Local Code Signing 固定簽章，7.0.10 備份保留，Dock 驗證成功，Windows 未更新。正式 App --input-check 回報 granted，正常重開後程序 58387 已連線且 ListenEvent authValue=2。2026-12-27T23:05:44+0800 本人實測確認「都成功了，Caps Lock 短按切換中英文、長按切換大小寫都正常，單按 Shift 也不會切換輸入法。」記錄 NativeKM/Windows/WinUSB/.build/release711。
 
