@@ -139,11 +139,12 @@ class SigningTests(unittest.TestCase):
                         pkg.check_input(work,'A')
             self.assertEqual(list(work.parent.iterdir()),[work])
 
-    def test_refuse_changed_signer_before_windows_or_latest(self):
-        old = self.root/'old'
-        (old/'Mac/NativeKM.app').mkdir(parents=True)
-        (self.root/'Latest').symlink_to(old)
+    def test_refuse_changed_signer_before_windows_or_current(self):
+        old = self.root/'Mac/NativeKM.app'
+        old.mkdir(parents=True)
+        (old/'original').write_bytes(b'original')
         with patch.object(pkg,'BUILDS',self.root), patch.object(pkg,'archive'), \
+             patch.object(pkg.layout,'check_current'), \
              patch.object(sign,'identity',return_value=self.der), patch.object(sign,'output'), \
              patch.object(sign,'designated',return_value='another signer'), \
              patch.object(sign,'verify',side_effect=[None,SystemExit('mismatch')]), \
@@ -151,7 +152,7 @@ class SigningTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit,'mismatch'):
                 pkg.publish(self.root/'candidate','new','peer','hash')
             update.assert_not_called()
-            self.assertEqual((self.root/'Latest').resolve(),old)
+            self.assertEqual((old/'original').read_bytes(),b'original')
 
 
 if __name__=='__main__':

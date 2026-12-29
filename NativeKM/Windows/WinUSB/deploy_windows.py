@@ -59,9 +59,10 @@ def update(builds, name, exe):
     if old == exe:
         print('darkroom-win already current')
         return
-    prior = (builds / (prefix + old[:10]) / 'Windows/NativeKM.exe'
-             for prefix in ('NativeKM-W7-', 'NativeKM-W6-'))
-    if not any(path.is_file() and pair.digest(path).upper() == old for path in prior):
+    prior = [builds/'Windows/NativeKM.exe', *(builds/'Archive').glob('*/Windows/NativeKM.exe'),
+             *(builds/'Archive/6.0').glob('*/Windows/NativeKM.exe')]
+    if not any(path.is_file() and path.resolve() == path.absolute() and
+               pair.digest(path).upper() == old for path in prior):
         raise SystemExit('Refusing to replace an unknown NativeKM.exe')
     script = (pair.checked(name, exe) + DEST +
               f"$old='{old}';$link='{link}';$new='{exe}'\n" + SWAP)

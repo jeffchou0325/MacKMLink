@@ -314,7 +314,7 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
     unsigned files=0,clips=0;
     for(uint32_t seq=1;seq<UINT32_MAX;seq++){
         board.check();board.pump();
-        require(!quitting,"residentExit");
+        require(!quitting && (test || approved),"residentExit");
         Bytes b(63);
         link.transfer(0x8b,b,control.deadline);
         auto received=link.completion();

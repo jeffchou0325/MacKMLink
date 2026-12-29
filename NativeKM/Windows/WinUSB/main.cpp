@@ -66,6 +66,7 @@ static void vectorTest(uint32_t id){
         require(bool(dst.write(reinterpret_cast<char*>(reply.data()),frameSize)),"writeFixture");
     }
     dst.close();
+    w6::trust::vectorTest(src,id);
     require(src.peek()==EOF && !src.bad() && bool(dst),"fileSize");
     puts("PASS windows synthetic frames=3");
 }

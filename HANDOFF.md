@@ -1,5 +1,9 @@
 # MacKMLink 交接｜2026-12-18 14:21 台北時間
 
+## 發布入口
+
+日常使用 [Builds/Mac/NativeKM.app](Builds/Mac/NativeKM.app/) 及 [Builds/Windows/NativeKM.exe](Builds/Windows/NativeKM.exe)。版號見 [VERSION.txt](Builds/VERSION.txt)，原始套件見 [Archive](Builds/Archive/)。以下 Latest 和雜湊目錄均為當時部署紀錄。
+
 ## 目前研發測試環境（2026-12-27）
 
 - 2026-12-27T23:02:33+0800 僅 Mac 已正式部署 7.0.11（NativeKM-W7-9380806A74-051D489474），以 NativeKM Local Code Signing 固定簽章，7.0.10 備份保留，Dock 驗證成功，Windows 未更新。正式 App --input-check 回報 granted，正常重開後程序 58387 已連線且 ListenEvent authValue=2。2026-12-27T23:05:44+0800 本人實測確認「都成功了，Caps Lock 短按切換中英文、長按切換大小寫都正常，單按 Shift 也不會切換輸入法。」記錄 NativeKM/Windows/WinUSB/.build/release711。

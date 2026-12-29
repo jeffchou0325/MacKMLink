@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 import pair
 import deploy_windows
+import release_layout as layout
 import mac_signing as signing
 
 BUILDS = pair.BASE.parents[2] / 'Builds'
@@ -27,7 +28,7 @@ def build_app(root, label):
     for subdir in ('MacOS', 'Resources'):
         (contents/subdir).mkdir(parents=True)
     info = plistlib.loads((source/'Info.plist').read_bytes())
-    info['NativeKMBuild'] = label.removeprefix('NativeKM-W7-')
+    info['NativeKMBuild'] = label.removeprefix('NativeKM-')
     (contents/'Info.plist').write_bytes(plistlib.dumps(info))
     # Keep the process identity that LaunchServices registered with Control Center.
     core = contents/'MacOS/NativeKM'
@@ -72,33 +73,28 @@ def archive(root, label):
 
 
 def publish(root, label, name, exe):
-    target = BUILDS / label
-    latest = BUILDS / 'Latest'
-    if os.path.lexists(target) or (os.path.lexists(latest) and not latest.is_symlink()):
-        raise SystemExit('Refusing to overwrite an existing build or unrelated Latest')
+    layout.check_current(BUILDS)
     archive(root, label)
-    app = root/'Mac/NativeKM.app'
+    app = root/layout.APP
+    prior = BUILDS/layout.APP
     der = signing.identity()
     signing.verify(app, der)
-    if latest.is_symlink():
-        prior = latest/'Mac/NativeKM.app'
-        signing.require(prior.resolve().parents[2] == BUILDS, 'unexpected Latest target')
-        signing.output(signing.SIGN, '--verify', '--deep', '--strict', prior)
-        # The first ad-hoc -> certificate migration needs fresh user consent.
-        if signing.designated(prior).startswith('cdhash '):
-            signing.require(pair.digest(prior/'Contents/MacOS/NativeKM') ==
-                            '84c15933b5b3329fbec5d324c4b5276c0c1341cb50277a29ffa123b399a0cbf2',
-                            'unknown ad-hoc predecessor')
-            print('First certificate migration: Input Monitoring may need authorization.')
-        else:
-            signing.verify(prior, der)
-            signing.cross_check(prior, app)
-    if name is not None:
-        deploy_windows.update(BUILDS, name, exe)
-    root.rename(target)
-    link = root.parent / 'Latest'
-    link.symlink_to(label, target_is_directory=True)
-    link.replace(latest)
+    if prior.exists():
+        signing.verify(prior, der)
+        signing.cross_check(prior, app)
+    version = layout.version(app)
+    windows_version = version
+    if name is None:
+        windows_version = (BUILDS/'VERSION.txt').read_text().splitlines()[1].removeprefix('Windows ')
+    staged = root.parent/'current'
+    layout.stage(root, staged, windows_version)
+    signing.verify(staged/layout.APP, der)
+
+    def deploy():
+        if name is not None:
+            deploy_windows.update(BUILDS, name, exe)
+
+    target = layout.install(BUILDS, staged, root, deploy)
     print('Verified binaries, app and ZIPs:', target)
     # Refresh only an existing NativeKM pin. Dock bookmarks can follow the old inode.
     pair.run([root.parent/'dock', 'refresh', BUILDS])
@@ -115,7 +111,7 @@ def prepare_input_check():
             root = work/revision/'kit'
             (root/'Mac').mkdir(parents=True)
             shutil.copy2(pair.PEER, root/'Mac/NativeKM')
-            app = build_app(root, 'NativeKM-W7-input-'+revision)
+            app = build_app(root, 'NativeKM-input-'+revision)
             signing.verify(app, der)
             apps.append(app)
         signing.require(pair.digest(apps[0]/'Contents/MacOS/NativeKM') !=
@@ -168,20 +164,21 @@ def collect():
     if sys.argv[1:] == ['--mac-only']:
         # Require the unmodified Windows sources and the matching local kit.
         _, exe, *hashes = (pair.BASE/'.build/pair').read_text().split()
-        prior = BUILDS/'Latest'/'Windows/NativeKM.exe'
+        prior = BUILDS/layout.EXE
         if (not pair.re.fullmatch('[A-F0-9]{64}', exe)
                 or hashes[:len(pair.FILES)] != [pair.digest(pair.BASE/f) for f in pair.FILES]
-                or prior.resolve().parents[2] != BUILDS
+                or prior.resolve() != prior
                 or pair.digest(prior).upper() != exe):
             raise SystemExit('The Windows baseline has changed')
         name = None
-        label = 'NativeKM-W7-'+exe[:10]+'-'+pair.digest(pair.PEER)[:10].upper()
+        label = 'NativeKM-'+exe[:10]+'-'+pair.digest(pair.PEER)[:10].upper()
     else:
         pair.guard()
         name,exe=pair.existing()
-        label='NativeKM-W7-'+exe[:10]
+        label='NativeKM-'+exe[:10]
     BUILDS.mkdir(mode=0o700,exist_ok=True)
-    if BUILDS.is_symlink() or os.path.lexists(BUILDS/label):
+    layout.check_current(BUILDS)
+    if os.path.lexists(BUILDS/'Archive'/layout.source_version(pair.BASE/'MacApp/Info.plist')):
         raise SystemExit('Refusing to overwrite an existing version or use a linked Builds folder')
     with tempfile.TemporaryDirectory(dir=BUILDS,prefix='.package-') as folder:
         root=Path(folder)/label
@@ -197,7 +194,7 @@ def assemble(root,name,exe):
     win.mkdir()
     target=win/'NativeKM.exe'
     if name is None:
-        shutil.copy2(BUILDS/'Latest'/'Windows/NativeKM.exe', target)
+        shutil.copy2(BUILDS/layout.EXE, target)
     else:
         pair.run(pair.SCP+[pair.HOST+':'+name+'/NativeKM.exe',target])
     if pair.digest(target).upper()!=exe:

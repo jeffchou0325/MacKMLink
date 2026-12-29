@@ -7,3 +7,4 @@
 *.app/** -text
 NativeKM/Bridge/TextClipboard/Windows-Test.txt -text whitespace=cr-at-eol
 Builds/** -text
+Builds/Windows/*.cmd whitespace=cr-at-eol

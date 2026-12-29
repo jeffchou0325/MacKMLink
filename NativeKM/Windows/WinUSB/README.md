@@ -206,6 +206,36 @@ W7 兩端都用 `--resident`，Windows 也能雙擊啟動。連線就緒後新�
 - Mac 桌面貼上需要 Finder 在前景且無焦點視窗，其他 Finder 視窗須已最小化或關閉。若有快速查看、對話框或無法驗證權限，先關閉浮動視窗並查看 KM 狀態。桌面會再次核對目錄身分，僅能在支援本機複製的同一檔案系統建立新檔，同名不覆寫。
 - `python3 -B pair.py direct-test` 走實體 USB 和隔離剪貼簿，以合成資料驗證兩向傳輸。另行授權暫時排程與覆蓋剪貼簿後，執行 `python3 -B desktop_accept.py --resident --replace-with-synthetic mac` 和 `win`。前者檢查雙向圖文及 Windows 送檔，後者檢查 Mac 送檔及傳輸中的鍵鼠。使用合成 F1 和貼上鍵，不需手動點選送收檔。
 
+## W8.1 / W8.2 登入自動啟動（開發版）
+
+Mac 預設關閉，Windows 固定入口預設開啟，兩端各自設定。打開選單會重新讀取目前使用者的登入項，勾選代表 NativeKM 已註冊。系統政策仍可阻止啟動。取消勾選只移除已核對的項目，不結束目前連線。遇到不相符的同名項目不覆寫、不刪除。
+
+- Mac 在選單列 KM 勾選「登入時自動啟動 NativeKM」。正式 Builds 安裝使用個人 LaunchAgent，保留 `Builds/Mac/NativeKM.app/Contents/MacOS/NativeKM --resident`。封裝流程驗證固定簽章並原位換版後，下次登入使用新版。能精確核對到目前執行檔的舊固定路徑項目會標為舊版，可關閉再開啟。其他位置的獨立 App 須在原位置更新。
+- Windows 首次在已解鎖的實體桌面從 `Builds\Windows\NativeKM.exe` 或 `%LOCALAPPDATA%\NativeKM\NativeKM.exe` 正常啟動時，嘗試建立登入捷徑，並以個人 `%LOCALAPPDATA%\NativeKM.LoginInitialized.v1` 記住已處理過。手動停用後不重新啟用。若首次受阻或登入項衝突，從系統匣查看開關。個人 Startup 的 `NativeKM.lnk` 指向目前程式加上 `--login-resident`。正式部署在 `%LOCALAPPDATA%\NativeKM\NativeKM.exe` 原位換版，不移動捷徑。使用可攜版也須在固定路徑更新，請勿直接在版本備份目錄啟用。未配對時登入後須選「允許本次登入連線與同步」，或依 W8.4 完成配對。
+- 開關不修改原廠自啟、網路或裝置設定。測試以 `python3 -B pair.py build` 在隔離目錄驗證 LaunchAgent、Windows 捷徑、版本替換及衝突拒收，未涵蓋實際重新登入。
+
+## W8.3 原廠交接（開發版）
+
+NativeKM 自己的登入開關、原廠登入項及目前執行中的原廠程式分開管理。開啟選單只讀取狀態。兩端仍須等待原廠釋放 USB，保留原有逐框檢查及獨立心跳逾時。
+
+- Mac 等待原廠時才提供退出按鈕。請先確認原廠沒有傳檔。只向符合 bundle ID、安裝位置與執行檔路徑的主程式及啟動器請求正常退出。畫面顯示「已請求退出」不代表 USB 已釋放。若只剩背景程序，請從原廠介面處理。未變更 Mac 背景登入設定。
+- Windows 系統匣可獨立選「暫停原廠 KMLink 登入啟動…」或「還原原廠 KMLink 登入啟動…」。確認後僅處理目前使用者 Run 的 CS Dispatch，使用獨立的 HKCU\Software\NativeKM.VendorLogin 備份鍵。先核對本機 SmartData.exe 的 SHA-256、已知路徑、命令與型別，再以交易一起變更並讀回。只支援已核對的 darkroom-win 版本。若原廠更新、重建登入項或出現備份衝突，停止操作並保留現場。還原前不要卸載或換版原廠程式。
+- 暫停不會關閉正在執行的程式，也不控制 USB 插入時的自動播放或 Windows 的啟動核准政策。當前程式若只有系統匣圖示，仍可能需要手動退出。不強制結束、不重置 USB。
+- 離線測試只涵蓋身分與命令比對、暫停及還原狀態、衝突與過期選單。實際登錄檔寫入、重新登入及原廠交接須另行核准。
+
+## W8.4 Windows 信任一台 Mac（開發版）
+
+只在可信任的實體 USB 連線上使用。Windows 核對的是 Mac 使用者持有的配對私鑰，並非 Hub 的型號或埠號。這不驗證反向的 Windows 身分、不提供傳輸加密，也不防止實體轉送。請勿將配對私鑰複製給其他使用者。
+
+1. 兩端需使用支援 W8.4 的版本。在 Mac 的 KM 選「建立 Mac 配對碼…」，保留顯示的六組字元。這會在使用者的 Application Support/NativeKM 建立獨立的 pairing-v1.key（0600），與程式碼簽章分開。
+2. 停止傳檔並把控制權切回 Mac。從 Windows 系統匣選「配對 Mac 以自動連線…」，確認後會中斷原連線。兩分鐘內重新打開選單，選「核對 Mac 配對碼…」。逐組比對 Mac 畫面，完全相同才同意。不符時選否，再取消配對。
+3. Windows 只會在確認後保存公鑰的完整 SHA-256（%LOCALAPPDATA%/NativeKM.TrustedMac.v1），下次登入自啟或重新連線時驗證新挑戰。驗證成功才進入原有 W7 流程，包括預設開放本次資料夾瀏覽與傳入，可在系統匣取消。取消配對或逾時不會自動批准連線。
+4. 要解除自動連線，從 Windows 系統匣選「撤銷 Mac 信任並結束 NativeKM…」。這會移除核對過的本機信任紀錄並結束 Windows 常駐程式，不移除 NativeKM 登入項或 Mac 的身分檔案。
+
+已配對時只接受正式模式 9。每次握手由 Windows 產生 32 位元組隨機挑戰。Mac 以 CryptoKit P-256 簽署帶有用途標記的完整挑戰框，Windows 以 CNG 檢查四框的方向、序號、工作階段、保留欄位、簽章與公鑰指紋。配對待確認時不進入操作流程，確認後需重新握手。失敗不降級成舊握手。未配對的手動啟動維持既有用法。登入開關、原廠交接及配對分開管理。
+
+離線 build 的跨平台驗證使用臨時合成身分，測試資料只帶公開金鑰、簽章及合成核對碼。正式 USB 實測與保存真實配對需另行確認。
+
 ## W6 雙端常駐
 
 以下為歷史 W6 安裝版和測試流程。新原始碼的常駐入口已改用 W7，W6 的手動送收檔控制窗不再是預設介面。
@@ -227,7 +257,7 @@ W7 兩端都用 `--resident`，Windows 也能雙擊啟動。連線就緒後新�
 - `python3 -B pair.py build` 從 MacApp/icon.swift 產生五種尺寸的 ICO，編入 Windows EXE。系統匣與桌面捷徑共用這個圖示。單純 build 不部署。
 - 打包時只更新 darkroom-win 現有的 `%LOCALAPPDATA%\NativeKM\NativeKM.exe`，不重寫桌面捷徑。執行中會等待正常退出，可用 Ctrl+C 取消等待。核對舊版與 Builds、捷徑目標及 SHA-256 後才換檔，舊版留在同目錄的唯一 .bak，換檔後驗證失敗會嘗試還原。若遠端中斷，先核對兩端版本，再重跑未完成的打包。手動改 Latest 或 git pull 不會部署。
 - Mac App 發布前先依 [簽章及輸入監控驗收](MacApp/README.md) 核對目前使用者的專用簽署身分。缺少憑證或用途不符時停止，不自動變更信任或降級為臨時簽章。
-- `python3 -B package_resident.py` 收集已驗證的兩端建置到專案根目錄下的 `Builds/NativeKM-W7-<版本>/`，版本沿用 Windows 執行檔 SHA-256 前十碼，已有同版目錄時不覆寫。完成 Mac、Windows、Both、Mac-App 四個 ZIP 和 SHA256SUMS 後，先同步 darkroom-win，再更新 `Builds/Latest`。已有本專案 NativeKM 固定項目時，會重新建立 Dock 書籤並重載 Dock。編譯中間檔與測試紀錄仍留在 .build。Mac 目錄內需保留 NativeKM 和 NativeKM.command 兩個檔案。打包不啟用登入項。17:39:21 Windows W6 任務 0，NativeKM、ExplorerProbe 與查核的原廠程序 0，原廠 CS Dispatch 仍存在。防火牆三設定檔均啟用且 outbound Block，IPv4 預設路由 0，DenyDeviceClasses=1，執行原則 Restricted。此為 17:39 前的驗收狀態。拔插及原廠程序後續結果見下節，未測重登或公司管控主機。
+- 正式打包流程見 [MacApp 說明](MacApp/README.md)。以下為歷史紀錄。17:39:21 Windows W6 任務 0，NativeKM、ExplorerProbe 與查核的原廠程序 0，原廠 CS Dispatch 仍存在。防火牆三設定檔均啟用且 outbound Block，IPv4 預設路由 0，DenyDeviceClasses=1，執行原則 Restricted。此為 17:39 前的驗收狀態。拔插及原廠程序後續結果見下節，未測重登或公司管控主機。
 
 ### 2026-12-26 W6 重連與 F1
 

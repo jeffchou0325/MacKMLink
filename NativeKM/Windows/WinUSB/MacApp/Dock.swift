@@ -1,13 +1,13 @@
 import Foundation
 import Darwin
 
-// Keep the logical Latest URL and rebuild the Dock bookmark on each publish.
+// Keep the stable Mac URL and rebuild the Dock bookmark on each publish.
 // Finder/Dock may resolve directory symlinks into a particular build's file ID.
 typealias Tile = [String: Any]
 let args = CommandLine.arguments
 guard args.count == 3, ["pin", "refresh", "check"].contains(args[1]) else { exit(2) }
 let builds = URL(fileURLWithPath: args[2], isDirectory: true)
-let app = builds.appendingPathComponent("Latest/Mac/NativeKM.app", isDirectory: true)
+let app = builds.appendingPathComponent("Mac/NativeKM.app", isDirectory: true)
 let identifier = "local.nativekm.w6"
 let domain = "com.apple.dock" as CFString
 let key = "persistent-apps" as CFString
@@ -17,12 +17,10 @@ func stop(_ reason: String) -> Never {
     exit(1)
 }
 let actual = app.resolvingSymlinksInPath()
-let version = actual.deletingLastPathComponent().deletingLastPathComponent()
-guard version.deletingLastPathComponent().path == builds.path,
-      version.lastPathComponent.range(of: "^NativeKM-W[67]-[A-F0-9]{10}(-[A-F0-9]{10})?$", options: .regularExpression) != nil,
+guard actual.path == app.path, builds.lastPathComponent == "Builds",
       Bundle(url: actual)?.bundleIdentifier == identifier,
       files.isExecutableFile(atPath: actual.appendingPathComponent("Contents/MacOS/NativeKM").path)
-else { stop("Invalid Latest app") }
+else { stop("Invalid release app") }
 func read() -> [Tile] {
     guard CFPreferencesAppSynchronize(domain),
           let items = CFPreferencesCopyAppValue(key, domain) as? [Tile]
@@ -43,7 +41,7 @@ func verify(_ items: [Tile]) {
     let found = items.filter(matches)
     guard found.count == 1, let target = url(found[0]), target.resolvingSymlinksInPath().path == actual.path
     else { stop("Dock target did not persist") }
-    print("Verified Dock: \(target.path) -> \(version.lastPathComponent)")
+    print("Verified Dock: \(target.path)")
 }
 let before = read()
 if args[1] == "check" { verify(before); exit(0) }

@@ -18,11 +18,11 @@ BASE = Path(__file__).resolve().parent
 HOST = 'darkroom-win'
 PS = Path.home()/'.local/bin/darkroom-ps'
 ENV = dict(os.environ, DARKROOM_HOST=HOST)
-FILES = ['main.cpp','ShellCallerTests.cpp','usb.hpp','session.hpp','wire.hpp','lifecycle.hpp','switch.hpp','caps.hpp','clipwire.hpp','clipboard.hpp','cliplink.hpp','filelink.hpp','resident.hpp','direct.hpp','paste_menu.hpp','folders.hpp','shell_clipboard.hpp','shell_transfer.hpp','shell_gate.hpp','shell_progress.hpp','virtual_file.hpp','virtual_file_tests.hpp','login.hpp','NativeKM.rc','.build/NativeKM.ico','build.cmd']
+FILES = ['main.cpp','ShellCallerTests.cpp','usb.hpp','session.hpp','wire.hpp','lifecycle.hpp','switch.hpp','caps.hpp','clipwire.hpp','clipboard.hpp','cliplink.hpp','filelink.hpp','resident.hpp','direct.hpp','paste_menu.hpp','folders.hpp','shell_clipboard.hpp','shell_transfer.hpp','shell_gate.hpp','shell_progress.hpp','virtual_file.hpp','virtual_file_tests.hpp','login.hpp','login_default.hpp','vendor_login.hpp','trusted_mac.hpp','NativeKM.rc','.build/NativeKM.ico','build.cmd']
 SCP = ['scp','-q','-o','BatchMode=yes','-o','ConnectTimeout=6']
 REMOTE = 'NativeKM-W1'
 PEER = BASE/'.build/peer'
-MAC_FILES = [PEER, BASE/"MacApp/icon.swift", BASE/'Resident.swift', BASE/'Direct.swift', BASE/'FolderBrowser.swift', BASE/'FinderService.swift', BASE/'MacApp/Info.plist', BASE/'ReconnectTests.swift', BASE/'Login.swift', BASE/'FileLink.swift',
+MAC_FILES = [PEER, BASE/"MacApp/icon.swift", BASE/'Resident.swift', BASE/'Direct.swift', BASE/'FolderBrowser.swift', BASE/'FinderService.swift', BASE/'MacApp/Info.plist', BASE/'ReconnectTests.swift', BASE/'Login.swift', BASE/'TrustedMac.swift', BASE/'FileLink.swift',
              *(BASE/'../../Bridge/Continuous'/f for f in ['FinderCopy.swift','SelectedFile.swift','FileFrameGuard.swift']), BASE/'ClipWire.swift', BASE/'ClipBoard.swift', BASE/'ClipLink.swift',
              *(BASE/'../../Bridge'/f for f in ['ImageClipboard/Bitmap.swift','ImageClipboard/ImageWire.swift',
                                             'Continuous/MacTextPort.swift','Continuous/MacScreenshot.swift']), BASE/'main.swift', BASE/'Simulation.swift', BASE/'Lifecycle.swift', BASE/'SwitchState.swift', BASE/'CapsGesture.swift', BASE/'SwitchInput.swift', BASE/'SwitchBridge.h', BASE/'../../USB.h', BASE/'build-mac.sh',

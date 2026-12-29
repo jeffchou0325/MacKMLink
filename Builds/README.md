@@ -1,35 +1,27 @@
-# NativeKM 版本索引
+# NativeKM 下載與更新
 
-`Latest` 指向 [NativeKM-W7-9380806A74-051D489474](NativeKM-W7-9380806A74-051D489474/)。Mac 7.0.11 的 Windows 執行檔與 7.0.10 相同。要回到前一版，請取用 [7.0.10](NativeKM-W7-9380806A74/)。
-
-| 套件 | 用途 |
-|---|---|
-| [Mac-App.zip](NativeKM-W7-9380806A74-051D489474/NativeKM-W7-9380806A74-051D489474-Mac-App.zip) | 日常使用的 NativeKM.app，含固定簽章、KM 選單及 Finder 服務 |
-| [Windows.zip](NativeKM-W7-9380806A74-051D489474/NativeKM-W7-9380806A74-051D489474-Windows.zip) | Windows/NativeKM.exe |
-| [Mac.zip](NativeKM-W7-9380806A74-051D489474/NativeKM-W7-9380806A74-051D489474-Mac.zip) | Mac 命令列核心與啟動腳本，不含 App |
-| [Both.zip](NativeKM-W7-9380806A74-051D489474/NativeKM-W7-9380806A74-051D489474-Both.zip) | Mac 命令列套件及 Windows 執行檔，不含 App |
-
-單獨下載 ZIP 後，可用 `shasum -a 256 檔案名稱` 比對該版的 [SHA256SUMS](NativeKM-W7-9380806A74-051D489474/SHA256SUMS)。在包含完整建置檔案的版本目錄內，執行 `shasum -a 256 -c SHA256SUMS` 可檢查整份清單。
-
-## 歷史建置
-
-目錄名稱中第一組十碼是 Windows 執行檔 SHA-256 的開頭。只更新 Mac 的 W7 版本另附 Mac 核心 SHA-256 的開頭。版本號取自 App 的 Info.plist。
-
-| Mac App | 建置目錄 | 校驗清單 |
+| 平台 | 固定入口 | 下載 |
 |---|---|---|
-| 7.0.11 | [NativeKM-W7-9380806A74-051D489474](NativeKM-W7-9380806A74-051D489474/) | [SHA256SUMS](NativeKM-W7-9380806A74-051D489474/SHA256SUMS) |
-| 7.0.10 | [NativeKM-W7-9380806A74](NativeKM-W7-9380806A74/) | [SHA256SUMS](NativeKM-W7-9380806A74/SHA256SUMS) |
-| 7.0.9 | [NativeKM-W7-668B7F7349](NativeKM-W7-668B7F7349/) | [SHA256SUMS](NativeKM-W7-668B7F7349/SHA256SUMS) |
-| 7.0.8 | [NativeKM-W7-5688DEED99](NativeKM-W7-5688DEED99/) | [SHA256SUMS](NativeKM-W7-5688DEED99/SHA256SUMS) |
-| 7.0.7 | [NativeKM-W7-5FCA96C5F9](NativeKM-W7-5FCA96C5F9/) | [SHA256SUMS](NativeKM-W7-5FCA96C5F9/SHA256SUMS) |
-| 7.0.6 | [NativeKM-W7-4650FE247F](NativeKM-W7-4650FE247F/) | [SHA256SUMS](NativeKM-W7-4650FE247F/SHA256SUMS) |
-| 7.0.5 | [NativeKM-W7-68EF5BC1F3-5875ACF1B4](NativeKM-W7-68EF5BC1F3-5875ACF1B4/) | [SHA256SUMS](NativeKM-W7-68EF5BC1F3-5875ACF1B4/SHA256SUMS) |
-| 7.0.4 | [NativeKM-W7-68EF5BC1F3](NativeKM-W7-68EF5BC1F3/) | [SHA256SUMS](NativeKM-W7-68EF5BC1F3/SHA256SUMS) |
-| 7.0.3 | [NativeKM-W7-21CC72E22B-C34462B26D](NativeKM-W7-21CC72E22B-C34462B26D/) | [SHA256SUMS](NativeKM-W7-21CC72E22B-C34462B26D/SHA256SUMS) |
-| 7.0.2 | [NativeKM-W7-21CC72E22B](NativeKM-W7-21CC72E22B/) | [SHA256SUMS](NativeKM-W7-21CC72E22B/SHA256SUMS) |
-| 7.0.1 | [NativeKM-W7-4850EEA6C9-74D5FFF317](NativeKM-W7-4850EEA6C9-74D5FFF317/) | [SHA256SUMS](NativeKM-W7-4850EEA6C9-74D5FFF317/SHA256SUMS) |
-| 7.0 | [NativeKM-W7-4850EEA6C9](NativeKM-W7-4850EEA6C9/) | [SHA256SUMS](NativeKM-W7-4850EEA6C9/SHA256SUMS) |
-| 6.0 | [NativeKM-W6-64E3A20C0D](NativeKM-W6-64E3A20C0D/) | [SHA256SUMS](NativeKM-W6-64E3A20C0D/SHA256SUMS) |
-| 6.0 | [NativeKM-W6-64815383A4](NativeKM-W6-64815383A4/) | [SHA256SUMS](NativeKM-W6-64815383A4/SHA256SUMS) |
-| 僅命令列 | [NativeKM-W6-72F558E7B3](NativeKM-W6-72F558E7B3/) | [SHA256SUMS](NativeKM-W6-72F558E7B3/SHA256SUMS) |
-| 僅命令列 | [NativeKM-W6-362AE4DE12](NativeKM-W6-362AE4DE12/) | [SHA256SUMS](NativeKM-W6-362AE4DE12/SHA256SUMS) |
+| Windows | [Windows/NativeKM.exe](Windows/NativeKM.exe) | [NativeKM-Windows.zip](NativeKM-Windows.zip) |
+| Mac | [Mac/NativeKM.app](Mac/NativeKM.app/) | [NativeKM-Mac.zip](NativeKM-Mac.zip) |
+
+[目前版號](VERSION.txt) · [SHA-256 校驗清單](SHA256SUMS) · [歷史版本](Archive/)
+
+使用 repo 時，更新前先正常退出 NativeKM，更新後從同一路徑開啟。使用 ZIP 時請先完整解壓縮，保留固定的安裝位置。
+
+## Windows W8 測試版
+
+[下載 W8 測試 ZIP](Preview/NativeKM-Windows.zip) · [SHA-256](Preview/SHA256SUMS)
+
+將 ZIP 完整解壓縮至獨立資料夾，保留內部的 `Builds\Windows\NativeKM.exe` 路徑。請勿覆蓋正式版。首次啟動會嘗試建立個人登入捷徑，測試後若不保留，請先從系統匣取消勾選再移除檔案。此版已完成離線回歸，尚未以這份 EXE 驗收實體 USB。配對需要支援 W8 的 Mac 版本。
+
+## Windows 登入時自動啟動
+
+- **7.0.10** 在 Windows 資料夾雙擊 [Enable-Login.cmd](Windows/Enable-Login.cmd) 一次即可啟用。要關閉時雙擊 [Disable-Login.cmd](Windows/Disable-Login.cmd)。下次登入後仍須從系統匣允許當次連線。若公司政策禁止執行，請停止操作並詢問 IT。
+- **W8 開發版** 首次從 repo 固定入口或正式安裝位置開啟時，預設嘗試啟用。可在系統匣取消勾選「登入時自動啟動 NativeKM」，之後換版不會重設選擇。只有完成配對的 Mac 可在登入自啟時免確認連線。
+
+若已經從舊版長路徑啟用登入項，請在更新 repo 前先關閉舊登入項。手動建立的桌面捷徑也要一次改指向固定入口。程式不會接管目標不符的同名捷徑。
+
+## 版本與校驗
+
+在 Builds 目錄執行 `shasum -a 256 -c SHA256SUMS` 可核對目前套件。Archive 內各版本保留原始套件和校驗清單。W6 同版號與命令列版本依建置識別分開放在 [6.0](Archive/6.0/)。要回查前兩次 Mac 發布可看 [7.0.11](Archive/7.0.11/) 和 [7.0.10](Archive/7.0.10/)。

@@ -150,6 +150,7 @@ do {
     case "--generate":
         var out = Data()
         for i in sizes.indices { out.append(contentsOf:try fixture(seed,i,reply:false)) }
+        out.append(try TrustedMac.vector(seed))
         try out.write(to:URL(fileURLWithPath:"mac.bin"),options:.withoutOverwriting)
     case "--verify":
         let bytes = try Data(contentsOf:URL(fileURLWithPath:"win.bin"))

@@ -10,7 +10,7 @@ class Deployment(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.builds = Path(folder.name)
+        self.builds = Path(folder.name).resolve()
         self.exe = 'B' * 64
         self.link = 'C' * 64
         self.name = 'NativeKM-W1/run-0123456789ab'
@@ -38,7 +38,7 @@ class Deployment(unittest.TestCase):
     def test_retry_after_exit(self, remote, sleep):
         import hashlib
         old = hashlib.sha256(b'old').hexdigest().upper()
-        path = self.builds / ('NativeKM-W6-' + old[:10]) / 'Windows/NativeKM.exe'
+        path = self.builds / 'Archive/6.0' / old[:10] / 'Windows/NativeKM.exe'
         path.parent.mkdir(parents=True)
         path.write_bytes(b'old')
         remote.side_effect = [old + '\n' + self.link, 'busy', 'updated']

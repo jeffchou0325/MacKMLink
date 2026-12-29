@@ -1,7 +1,9 @@
 #pragma once
 #include "filelink.hpp"
+#include "vendor_login.hpp"
 #include "shell_transfer.hpp"
 #include "cliplink.hpp"
+#include "trusted_mac.hpp"
 #include <atomic>
 #include <thread>
 #include <future>
@@ -24,6 +26,8 @@ inline bool validStart(const Bytes &b,uint8_t kind){
            b==packet(id,0,kind,mode,0,false);
 }
 inline void tests(){
+    trust::tests();
+    vendorLogin::tests();
     for(auto m:{2,6,7}){
         auto b=packet(17,0,0xe6,uint8_t(m),0,false);
         require(validStart(b,0xe6) && !validStart(b,0xf6),"modeIsolation");
@@ -214,7 +218,7 @@ inline void requestHandoff(){
     if(!w3::consoleReady() || MessageBoxW(nullptr,L"請先確認原廠未在傳檔。要請原廠正常退出嗎？",
             L"NativeKM",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return;
     try{
-        auto expected=known(FOLDERID_RoamingAppData)+L"\\OTi\\MacKMLink1598\\FunctModules\\{92EEDB7D-755A-4a90-A79D-C0BD0ACF1A7F}\\SmartData.exe";
+        auto expected=vendorLogin::executable();
         w5::local(expected);
         EnumWindows(closeOTi,reinterpret_cast<LPARAM>(expected.c_str()));
     }catch(const Failure &){return;}
@@ -224,7 +228,12 @@ inline LRESULT CALLBACK trayProc(HWND w,UINT msg,WPARAM a,LPARAM b){
         auto menu=CreatePopupMenu();
         if(!menu)return 0;
         const wchar_t *labels[]={L"等待 USB 或 Mac",L"請先退出原廠 KMLink",L"已連線",L"單檔傳輸",L"等待本機桌面解鎖"};
-        AppendMenuW(menu,MF_STRING|MF_DISABLED,0,approved?labels[state.load()]:L"登入啟動 · 尚未允許連線");
+        const auto pairing=trust::snapshot();
+        const auto hint=pairing.mode==trust::Mode::pinned?L"等待已信任的 Mac 驗證":
+            pairing.mode==trust::Mode::confirm?L"請核對兩端配對碼":
+            pairing.mode==trust::Mode::pairing?L"正在等待 Mac 配對碼":
+            pairing.mode==trust::Mode::blocked?L"配對資料無法讀取":L"尚未允許連線";
+        AppendMenuW(menu,MF_STRING|MF_DISABLED,0,approved?labels[state.load()]:hint);
         const wchar_t *pasteLabels[]={L"",L"單檔：等待桌面或資料夾取得焦點",L"單檔：桌面已就緒，請按 Ctrl+V",
             L"單檔：資料夾已就緒，請按 Ctrl+V",L"單檔：Ctrl+V 註冊失敗",L"單檔：剪貼簿已變更，已取消",
             L"單檔：已收到 Ctrl+V",L"單檔：已驗證並寫入目的檔",L"單檔：切回前未收到 Ctrl+V",L"單檔：傳輸中斷",
@@ -237,15 +246,23 @@ inline LRESULT CALLBACK trayProc(HWND w,UINT msg,WPARAM a,LPARAM b){
         if(state==2 && approved)AppendMenuW(menu,MF_STRING|(allowFolders?MF_CHECKED:MF_UNCHECKED),
             4,L"允許 Mac 瀏覽本機資料夾及傳入檔案（本次連線）");
         pasteMenu::appendRegistration(menu);
-        if(!approved)AppendMenuW(menu,MF_STRING,3,L"允許本次登入連線與同步");
+        const auto loginBefore=loginStatus();
+        appendLogin(menu,loginBefore);
+        const auto vendorBefore=vendorLogin::status();
+        vendorLogin::append(menu,vendorBefore);
+        trust::append(menu,pairing);
+        if(!approved && pairing.mode==trust::Mode::manual)AppendMenuW(menu,MF_STRING,3,L"允許本次登入連線與同步");
         if(state==1)AppendMenuW(menu,MF_STRING,2,L"請原廠正常退出");
         AppendMenuW(menu,MF_STRING,1,L"結束 NativeKM");
         POINT pt{};GetCursorPos(&pt);SetForegroundWindow(w);
         int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,pt.x,pt.y,0,w,nullptr);
         DestroyMenu(menu);
+        if(choice>=9 && choice<=12)trust::choose(w,choice,pairing);
+        if(choice==8)vendorLogin::choose(w,vendorBefore);
+        if(choice==7 && w3::consoleReady())toggleLogin(w,loginBefore);
         if(choice==5 || choice==6)pasteMenu::handleRegistration(w,choice);
         if(choice==4 && state==2 && approved && w3::consoleReady())allowFolders=!allowFolders;
-        if(choice==3 && w3::consoleReady())approved=true;
+        if(choice==3 && w3::consoleReady() && trust::snapshot().mode==trust::Mode::manual)approved=true;
         if(choice==2 && state==1)requestHandoff();
         if(choice==1)quitting=true;
         return 0;
@@ -308,7 +325,8 @@ inline void run(uint32_t testSeed=0,bool desktop=false,bool directTest=false){
     Handle mutex(CreateMutexW(nullptr,FALSE,L"Local\\NativeKM.W6"));
     require(mutex.h && GetLastError()!=ERROR_ALREADY_EXISTS,"residentBusy");
     std::thread ui;
-    if(!test)ui=std::thread(tray);
+    if(!test && approved)initializeLogin();
+    if(!test){trust::load();if(trust::snapshot().mode!=trust::Mode::manual)approved=false;ui=std::thread(tray);}
     struct Join {std::thread &t;~Join(){if(t.joinable()){quitting=true;t.join();}}} join{ui};
     uint32_t last=0;
     bool inject=test && !desktop;
@@ -320,7 +338,10 @@ inline void run(uint32_t testSeed=0,bool desktop=false,bool directTest=false){
         pending={};
         const char *stage="open";
         try{
-            if(!test && !approved){Sleep(200);continue;}
+            const auto auth=test?trust::Snapshot{}:trust::snapshot();
+            const bool challenge=auth.mode==trust::Mode::pairing || auth.mode==trust::Mode::pinned;
+            if(!test && auth.mode!=trust::Mode::manual)approved=false;
+            if(!test && !approved && !challenge){Sleep(200);continue;}
             if(!test && !w3::consoleReady()){state=4;Sleep(1000);continue;}
             if(vendorActive()){state=1;Sleep(1000);continue;}
             state=0;
@@ -349,12 +370,19 @@ inline void run(uint32_t testSeed=0,bool desktop=false,bool directTest=false){
                 else if(test)require(mode==std::array<uint8_t,4>{2,0,1,2}[phase],"residentPhase");
                 uint32_t nonce=0;
                 require(!BCryptGenRandom(nullptr,reinterpret_cast<PUCHAR>(&nonce),4,BCRYPT_USE_SYSTEM_PREFERRED_RNG) && nonce,"nonce");
+                if(challenge){
+                    require(!test && mode==9 && kind==0xe6,"trustMode");
+                    trust::handshake(link,id,nonce,deadline,auth);
+                    approved=true;
+                    break;
+                }
                 b=packet(id,nonce,kind,mode,1,true);
                 link.transfer(10,b,deadline);
                 link.transfer(0x8b,b,deadline);
                 if(b==packet(id,nonce,kind,mode,2,false))break;
             }
-            require(!quitting,"residentExit");
+            require(!quitting && (test || (approved && w3::consoleReady() &&
+                trust::snapshot().mode==auth.mode)),"residentExit");
             last=id;
             if(mode==9){
                 w5::alignChannel(link,id,9);
