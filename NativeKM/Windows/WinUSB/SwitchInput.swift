@@ -293,13 +293,24 @@ final class SwitchPanel: NSObject, SwitchOwner, NSWindowDelegate {
         hint.stringValue=state.active ? "F1 或 Esc 回到 Mac　·　失去焦點自動返回" :
             (hotKey == nil ? "點選此視窗後按 F1 或 fn + F1" : "F1 或 fn + F1 切到 Windows") + "　·　關閉視窗結束連線"
         if state.active {
-            hint.stringValue=capsAvailable ? "Caps Lock 短按切換中英、長按切換大小寫\nF1 或 Esc 回到 Mac" : "Caps Lock 偵測不可用 · F1 或 Esc 回到 Mac"
+            hint.stringValue=lockedOnly ? "Windows 鎖定中，僅鍵鼠 · F1 或 Esc 返回" : capsAvailable ? "Caps Lock 短按切換中英、長按切換大小寫\nF1 或 Esc 回到 Mac" : "Caps Lock 偵測不可用 · F1 或 Esc 回到 Mac"
         }
         if let menu {
             menu.show(status.stringValue,hotKey == nil ? "F1 註冊失敗，請檢查快捷鍵衝突。":
-                state.active ? hint.stringValue:"複製文字、截圖或單檔後按 F1 切換。",remote:state.active)
+                state.active ? hint.stringValue:(splitHint ?? "複製文字、截圖或單檔後按 F1 切換。"),remote:state.active)
         } else {window.displayIfNeeded()}
     }
+    private var lockedOnly=false
+    func enterLockedMode() throws {
+        local()
+        hotPending=false
+        try watchPaste(false)
+        lockedOnly=true
+        let message="Windows 已鎖定，按 F1 手動操作，資料同步暫停"
+        splitHint=message
+        note(message)
+    }
+    var splitHint:String?
     var beforeSwitch:(()->Void)?
     var onReturn:(()->Void)?
     private var deferRestore=false
@@ -390,7 +401,7 @@ final class SwitchPanel: NSObject, SwitchOwner, NSWindowDelegate {
             print("W3 controlling Windows");fflush(stdout)
         }
         if !state.active {
-            capsAvailable=caps.start()
+            capsAvailable = !lockedOnly && caps.start()
             print("W3 Caps gesture available=\(capsAvailable)")
             fflush(stdout)
         }

@@ -30,6 +30,7 @@ class Session {
         ~Interface(){if(h) WinUsb_Free(h);}
     } usb;
     bool failed=false;
+    bool (*bulkReady)()=nullptr;
     bool trace;
     ULONGLONG completedAt=0;
     static HANDLE acquire(const Target &t){
@@ -38,6 +39,7 @@ class Session {
                            OPEN_EXISTING,FILE_FLAG_OVERLAPPED,nullptr);
     }
 public:
+    void guardBulk(bool (*check)()){require(check && !bulkReady,"bulkGuard");bulkReady=check;}
     ULONGLONG completion()const{return completedAt;}
     explicit Session(const Target &t,bool verbose=true):target(t),file(acquire(t)),trace(verbose){
         systemCheck(file.h!=INVALID_HANDLE_VALUE,"exclusiveOpen");
@@ -80,6 +82,12 @@ public:
         io(0x89,tail,deadline,false,true);
         require(std::equal(tail.begin(),tail.end(),marker.end()-offset),"markerTail");
     }
+    // Only the mode-11 probe worker may call this. It owns 8/0x89 exclusively.
+    // Keep the main thread's fail-stop latch and heartbeat timestamp private.
+    void probeTransfer(uint8_t endpoint,Bytes &data,ULONGLONG deadline){
+        require(endpoint==8 || endpoint==0x89,"probePipe");
+        checkedIO(endpoint,data,deadline,false,false,nullptr,true);
+    }
 private:
     size_t io(uint8_t endpoint,Bytes &data,ULONGLONG deadline,bool segmented,bool discard=false,Bytes *ready=nullptr){
         require(!failed,"closedSession");
@@ -88,7 +96,7 @@ private:
         failed=false;
         return count;
     }
-    size_t checkedIO(uint8_t endpoint,Bytes &data,ULONGLONG deadline,bool segmented,bool discard,Bytes *ready){
+    size_t checkedIO(uint8_t endpoint,Bytes &data,ULONGLONG deadline,bool segmented,bool discard,Bytes *ready,bool probe=false){
         const bool heartbeat=endpoint==0x0a || endpoint==0x8b;
         require((heartbeat || endpoint==8 || endpoint==0x89) &&
                 (segmented ? (endpoint==0x89 && !data.empty() && data.size()<=frameSize+1024 && data.size()%512==0)
@@ -100,6 +108,7 @@ private:
         systemCheck(event.h!=nullptr,"event");
         OVERLAPPED op{};
         op.hEvent=event.h;
+        if(!heartbeat && bulkReady)require(bulkReady(),"bulkDesktop");
         auto start=GetTickCount64();
         if(start-entered>=500 || start>=deadline){
             printf("W6 timing ep=%u guardMs=%llu overdueMs=%llu\n",unsigned(endpoint),start-entered,start>=deadline?start-deadline:0ULL);
@@ -144,12 +153,13 @@ private:
             throw Failure{"lateOrShort",0};
         }
         require(!vendorActive() && currentTarget()==target,"changedAfterIO");
+        if(!heartbeat && bulkReady)require(bulkReady(),"bulkDesktopChanged");
         auto checked=GetTickCount64();
         if(checked-finished>=500 || finished-start>=1000){
             printf("W6 timing ep=%u ioMs=%llu postMs=%llu\n",unsigned(endpoint),finished-start,checked-finished);
             fflush(stdout);
         }
-        completedAt=finished;
+        if(!probe)completedAt=finished;
         return done;
     }
 };

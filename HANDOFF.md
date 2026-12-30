@@ -4,9 +4,15 @@
 
 日常使用 [Builds/Mac/NativeKM.app](Builds/Mac/NativeKM.app/) 及 [Builds/Windows/NativeKM.exe](Builds/Windows/NativeKM.exe)。版號見 [VERSION.txt](Builds/VERSION.txt)，原始套件見 [Archive](Builds/Archive/)。以下 Latest 和雜湊目錄均為當時部署紀錄。
 
+## 9.1.0 驗收（2026-12-30）
+
+- Mac 和 darkroom-win 已部署 9.1.0，Windows 執行檔 SHA-256 前綴 9CD27E4F9A。已核對固定簽章、啟動設定、捷徑、右鍵命令和資料通道，保留 9.0.1 備份。
+- 使用者確認鎖定後可用 Mac 鍵鼠手動解鎖 Windows，解鎖後重新連線。測試使用 Mac 命令列常駐核心。公司環境尚待驗證。
+- 較早的 9.1.0 測試版以合成錯誤 0xE00002ED 驗證 F1、背景重試與恢復後的雙向圖文及正向單檔，不代表實際硬體故障已重現。每輪核對雙端執行檔、程序及 Windows 工作階段，避免重新登入後混用版本。
+
 ## 9.0.1 驗收（2026-12-29）
 
-- Mac 和 darkroom-win 已部署 9.0.1。Windows 執行檔 SHA-256 前綴 A3C5F16B4B，完整值見 [Builds/SHA256SUMS](Builds/SHA256SUMS)。免配對、無傳輸加密，限可信任的直連對端。
+- Mac 和 darkroom-win 已部署 9.0.1。Windows 執行檔 SHA-256 前綴 A3C5F16B4B，完整值見 [9.0.1 校驗清單](Builds/Archive/9.0.1/SHA256SUMS)。免配對、無傳輸加密，限可信任的直連對端。
 - 換版前以中文檔名測試版 17DC7D2690 驗收雙向 USB 鍵盤貼上。Mac 傳出 16,777,233 bytes，Windows 傳出 1,048,593 bytes，檔名、大小及 SHA-256 均相符。正式版由使用者確認中文檔名專用右鍵貼上成功。
 - 兩端登入項已核對，未登出測試。darkroom-win 備份並停用個人 CS Dispatch。Windows 和 Mac 分別拔插一次後自動重連，監測未見原廠程序，使用者確認兩輪 F1 及鍵鼠正常。公司環境仍待驗收。
 

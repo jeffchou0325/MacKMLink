@@ -3,24 +3,34 @@
 #include <wtsapi32.h>
 
 namespace km::w3 {
-// Only the unlocked physical console can accept the bridge's USB HID devices.
-// Session 0 never generates input, reads desktop events or touches the clipboard.
-inline bool consoleReady(){
+// Unknown/disconnected is never equivalent to locked. The diagnostic
+// --console can query from session 0; actual routing also checks our session.
+enum class Desktop { unavailable, unlocked, locked };
+inline Desktop classifyDesktop(DWORD id,DWORD reported,DWORD current,WTS_CONNECTSTATE_CLASS state,LONG flags){
+    if(!id || id==0xffffffff || reported!=id || current!=id || state!=WTSActive)return Desktop::unavailable;
+    if(flags==WTS_SESSIONSTATE_UNLOCK)return Desktop::unlocked;
+    if(flags==WTS_SESSIONSTATE_LOCK)return Desktop::locked;
+    return Desktop::unavailable;
+}
+inline Desktop consoleState(bool own=false){
     const DWORD id=WTSGetActiveConsoleSessionId();
-    if(!id || id==0xffffffff)return false;
+    DWORD sid=0;
+    if(!id || id==0xffffffff || (own && (!ProcessIdToSessionId(GetCurrentProcessId(),&sid) || sid!=id)))
+        return Desktop::unavailable;
     LPWSTR buffer=nullptr;
     DWORD bytes=0;
     if(!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE,id,WTSSessionInfoEx,&buffer,&bytes))
-        return false;
+        return Desktop::unavailable;
+    auto result=Desktop::unavailable;
     const auto *info=reinterpret_cast<const WTSINFOEXW*>(buffer);
-    bool ok=bytes>=sizeof(WTSINFOEXW) && info->Level==1 &&
-        info->Data.WTSInfoExLevel1.SessionId==id &&
-        info->Data.WTSInfoExLevel1.SessionState==WTSActive &&
-        info->Data.WTSInfoExLevel1.SessionFlags==WTS_SESSIONSTATE_UNLOCK &&
-        WTSGetActiveConsoleSessionId()==id;
+    if(info && bytes>=sizeof(WTSINFOEXW) && info->Level==1){
+        const auto &row=info->Data.WTSInfoExLevel1;
+        result=classifyDesktop(id,row.SessionId,WTSGetActiveConsoleSessionId(),row.SessionState,row.SessionFlags);
+    }
     WTSFreeMemory(buffer);
-    return ok;
+    return result;
 }
+inline bool consoleReady(){return consoleState()==Desktop::unlocked;}
 inline Bytes request(uint32_t id,uint32_t n,uint8_t state,bool windows,bool simulate){
     auto b=w2::pulse(id,n,windows);
     b[10]=simulate?0x53:0x4b;

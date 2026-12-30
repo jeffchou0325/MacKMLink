@@ -70,7 +70,7 @@ struct PendingHello {
     Bytes bytes;
     ULONGLONG deadline=0;
     bool take(const Bytes &b,uint32_t active,uint8_t kind,ULONGLONG at){
-        if(!w6::validStart(b,kind) || word(&b[2])==active || (b[11]!=2 && b[11]!=9))return false;
+        if(!w6::validStart(b,kind) || word(&b[2])==active || (b[11]!=2 && b[11]!=9 && b[11]!=11))return false;
         bytes=b;
         deadline=at+10000;
         return true;

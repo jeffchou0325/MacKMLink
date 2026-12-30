@@ -21,14 +21,14 @@ inline bool validStart(const Bytes &b,uint8_t kind){
     if(b.size()!=63)return false;
     auto id=word(b.data()+2);
     auto mode=b[11];
-    return id && (mode==2 || ((kind==0xe6 || kind==0xf6) && mode==9) || (kind==0xe6 ? mode==6 || mode==7 : mode<=1)) &&
+    return id && ((kind==0xe6 && mode==11) || mode==2 || ((kind==0xe6 || kind==0xf6) && mode==9) || (kind==0xe6 ? mode==6 || mode==7 : mode<=1)) &&
            b==packet(id,0,kind,mode,0,false);
 }
 // Local diagnostics only. Never include key material or remote data in tray labels.
 enum class LinkStep { idle, open, hello };
 inline std::atomic<LinkStep> lastFailure{LinkStep::idle};
 inline const wchar_t *linkLabel(int connection,LinkStep issue){
-    const wchar_t *labels[]={L"等待 USB 或 Mac",L"請先退出原廠 KMLink",L"已連線",L"單檔傳輸",L"等待本機桌面解鎖"};
+    const wchar_t *labels[]={L"等待 USB 或 Mac",L"請先退出原廠 KMLink",L"已連線",L"單檔傳輸",L"等待本機桌面解鎖",L"鍵鼠連線中，正在驗證資料通道",L"僅鍵鼠可用，資料通道將自動重試",L"Windows 已鎖定，僅允許 F1 鍵鼠"};
     if(connection==0 && issue==LinkStep::open)return L"無法開啟 USB，請檢查裝置及 WinUSB 權限";
     if(connection==0 && issue==LinkStep::hello)return L"未收到有效的 Mac 連線請求";
     return labels[connection];
@@ -445,6 +445,278 @@ inline void preparation(Session &link,uint32_t id,uint8_t mode,bool test,std::at
     throw Failure{"prepareTimeout",0};
 }
 #include "direct.hpp"
+// 0xea is a route-only exchange. No clipboard, OLE or folder permissions
+// are constructed before both sides finish their independent data probes.
+inline bool splitDesktop(){
+    DWORD sid=0;
+    return !quitting && ProcessIdToSessionId(GetCurrentProcessId(),&sid) && sid &&
+           sid==WTSGetActiveConsoleSessionId() && w3::consoleReady();
+}
+inline uint8_t splitRequest(const Bytes &b,uint32_t id,uint32_t seq,uint8_t previous){
+    require(b.size()==63 && b[11]<=2 && b[12]<=2 && (!previous || previous==b[12]) &&
+            b==packet(id,seq,0xea,b[11],b[12],false),"splitRequest");
+    return b[12];
+}
+template<class Transfer>
+uint8_t splitProbe(uint32_t id,Transfer transfer){
+    try{
+        for(unsigned round=0;round<6;++round){
+            Bytes raw(frameSize);
+            const unsigned i=round==0?2:round-1;
+            auto marker=[&](bool win){
+                return round<4?fixture(id,i,win):w2::control(id,round-3,win);
+            };
+            transfer(0x89,raw);
+            require(raw==marker(false),"splitMarker");
+            auto reply=marker(true);
+            transfer(8,reply);
+        }
+        return 1;
+    }catch(const Failure &e){
+        if((!strcmp(e.where,"transferTimeout") && e.code==WAIT_TIMEOUT) ||
+           ((!strcmp(e.where,"complete") || !strcmp(e.where,"submit")) &&
+            (e.code==ERROR_SEM_TIMEOUT || e.code==ERROR_DEVICE_NOT_CONNECTED ||
+             e.code==ERROR_GEN_FAILURE || e.code==ERROR_OPERATION_ABORTED)))return 2;
+        throw;
+    }
+}
+inline void splitTests(){
+    constexpr uint32_t id=57;
+    require(validStart(packet(id,0,0xe6,11,0,false),0xe6) &&
+            !validStart(packet(id,0,0xf6,11,0,false),0xf6),"splitMode");
+    auto r=packet(id,2,0xea,1,2,false);
+    require(splitRequest(r,id,2,0)==2,"splitHID");
+    for(size_t i=0;i<r.size();++i){
+        auto bad=r;bad[i]^=0x80;
+        bool rejected=false;
+        try{splitRequest(bad,id,2,0);}catch(const Failure &){rejected=true;}
+        require(rejected,"splitCorruption");
+    }
+    unsigned n=0;
+    auto ok=splitProbe(id,[&](uint8_t ep,Bytes &b){
+        const auto round=n/2;
+        bool win=n%2!=0;
+        require(ep==(win?8:0x89),"splitEndpoint");
+        auto expected=round<4?fixture(id,round?round-1:2,win):w2::control(id,round-3,win);
+        if(win)require(b==expected,"splitReply");else b=expected;
+        ++n;
+    });
+    require(ok==1 && n==12,"splitReady");
+    require(splitProbe(id,[](uint8_t,Bytes &){throw Failure{"transferTimeout",WAIT_TIMEOUT};})==2,"splitTimeout");
+    bool rejected=false;
+    try{splitProbe(id,[](uint8_t,Bytes &){});}catch(const Failure &){rejected=true;}
+    require(rejected,"splitMarkerCheck");
+    puts("PASS 9.1 Windows split startup and control frame validation");
+}
+template<class Link,class Desktop>
+bool splitExchange(Link &link,uint32_t id,clip::PendingHello &pending,Desktop ready,bool live=false){
+    auto deadline=GetTickCount64()+10000;
+    std::atomic<bool> stop{false};
+    auto launch=[&](uint32_t probeID){
+        const auto bulkDeadline=GetTickCount64()+10000;
+        return std::async(std::launch::async,[&,probeID,bulkDeadline]{
+            return splitProbe(probeID,[&](uint8_t ep,Bytes &b){
+                require(!stop && ready(),"probeDesktop");
+                if(GetTickCount64()>=bulkDeadline)throw Failure{"transferTimeout",WAIT_TIMEOUT};
+                link.probeTransfer(ep,b,bulkDeadline);
+                require(!stop && ready(),"probeDesktop");
+            });
+        });
+    };
+    uint32_t probeID=id;
+    auto worker=launch(probeID);
+    struct Stop {std::atomic<bool> &flag; ~Stop(){flag=true;}} cleanup{stop};
+    uint8_t local=0,remote=0;
+    state=5;
+    for(uint32_t seq=1;seq<UINT32_MAX;++seq){
+        auto permitted=[&]{return ready() || (live && !quitting && !worker.valid() &&
+            w3::consoleState(true)==w3::Desktop::locked);};
+        require(permitted(),"splitDesktop");
+        Bytes b(63);
+        link.transfer(0x8b,b,deadline);
+        auto received=link.completion();
+        require(received<deadline && permitted(),"splitReceive");
+        if(pending.take(b,id,0xe6,received))return false;
+        if(b[12]==3){
+            require(local && remote && (local==2 || remote==2) && !worker.valid() &&
+                    b[11]<=2 && b==packet(id,seq,0xea,b[11],3,false),"retryBarrier");
+            if(live && b[11]!=2 && w3::consoleState(true)==w3::Desktop::locked)
+                throw LockEdge{seq,received,deadline};
+            auto ack=packet(id,seq,0xea,b[11],3,true);
+            require(ready(),"retryDesktop");
+            link.transfer(10,ack,deadline);
+            require(link.completion()<deadline && ready(),"retryReply");
+            deadline=received+10000;
+            if(b[11]==2)return false;
+            local=remote=0;
+            probeID=probeID==UINT32_MAX?1:probeID+1;
+            worker=launch(probeID);
+            state=5;
+            continue;
+        }
+        remote=splitRequest(b,id,seq,remote);
+        if(!local && worker.wait_for(std::chrono::milliseconds(0))==std::future_status::ready)
+            local=worker.get();
+        if(local==2 || remote==2)state=6;
+        if(live && !worker.valid() && b[11]!=2 && w3::consoleState(true)==w3::Desktop::locked)
+            throw LockEdge{seq,received,deadline};
+        auto reply=packet(id,seq,0xea,b[11],local,true);
+        require(ready(),"splitGrant");
+        link.transfer(10,reply,deadline);
+        require(link.completion()<deadline && ready(),"splitReply");
+        deadline=received+10000;
+        if(b[11]==2 || (!b[11] && preference::returnRequested()))return false;
+        if(!b[11] && remote==1 && local==1)return true;
+    }
+    throw Failure{"splitSequence",0};
+}
+
+
+inline bool splitStartup(Session &link,uint32_t id,clip::PendingHello &pending){
+    return splitExchange(link,id,pending,splitDesktop,true);
+}
+
+// Hold the bulk read until the real control loop has granted and returned HID.
+inline void splitConcurrentTest(){
+    struct Stalled {
+        std::atomic<bool> entered{false},released{false};
+        uint32_t seq=1;
+        ULONGLONG completion()const{return GetTickCount64();}
+        void probeTransfer(uint8_t ep,Bytes &,ULONGLONG until){
+            require(ep==0x89,"splitTestRead");
+            entered=true;
+            while(!released && GetTickCount64()<until)Sleep(1);
+            require(released,"splitTestDeadlock");
+            throw Failure{"transferTimeout",WAIT_TIMEOUT};
+        }
+        void transfer(uint8_t ep,Bytes &b,ULONGLONG until){
+            uint8_t route=seq==2?1:seq==4?2:0;
+            if(ep==0x8b){
+                while(!entered && GetTickCount64()<until)Sleep(1);
+                require(entered && seq<=4,"splitTestStart");
+                b=packet(57,seq,0xea,route,seq==1?0:2,false);
+            }else{
+                require(ep==10 && b==packet(57,seq,0xea,route,0,true),"splitTestGrant");
+                if(seq==4)released=true;
+                ++seq;
+            }
+        }
+    } link;
+    clip::PendingHello pending;
+    const auto prior=state.load();
+    require(!splitExchange(link,57,pending,[]{return true;}) && link.seq==5 &&
+            state==6,"splitTestExit");
+    state=prior;
+    struct Recovery {
+        unsigned transfers=0;
+        uint32_t seq=1;
+        uint8_t phase=0;
+        bool retry=false,early=false;
+        ULONGLONG completion()const{return GetTickCount64();}
+        void probeTransfer(uint8_t ep,Bytes &b,ULONGLONG){
+            if(!transfers++)throw Failure{"transferTimeout",WAIT_TIMEOUT};
+            unsigned round=(transfers-2)/2;
+            bool win=ep==8;
+            auto expected=round<4?fixture(58,round?round-1:2,win):w2::control(58,round-3,win);
+            if(win)require(b==expected,"retryPayload");else b=expected;
+        }
+        void transfer(uint8_t ep,Bytes &b,ULONGLONG){
+            if(ep==0x8b){
+                require(seq<2000,"retryStalled");
+                Sleep(1);
+                b=packet(57,seq,0xea,retry?0:1,early?3:phase,false);
+            }else{
+                require(ep==10 && b==packet(57,seq,0xea,retry?0:1,b[12],true),"retryControl");
+                if(phase==3){
+                    require(b[12]==3,"retryAck");
+                    retry=true;phase=1;
+                }else if(!retry)phase=(phase==2 && b[12]==2)?3:2;
+                ++seq;
+            }
+        }
+    } recovery;
+    require(splitExchange(recovery,57,pending,[]{return true;}) &&
+            recovery.retry && recovery.transfers==13,"retryRestore");
+    Recovery invalid;
+    invalid.early=true;
+    bool refused=false;
+    try{splitExchange(invalid,57,pending,[]{return true;});}
+    catch(const Failure &e){refused=!strcmp(e.where,"retryBarrier");}
+    require(refused,"earlyRetry");
+    state=prior;
+    puts("PASS 9.1 Windows recovery, fresh probe ID and early retry refusal");
+    puts("PASS 9.1 Windows F1 round trip with blocked bulk read");
+}
+
+// Only an established, previously unlocked session can reach this loop.
+// No new hello, clipboard actions, probe retries or data endpoints here.
+template<class Link,class DesktopState>
+void lockedHID(Link &link,uint32_t id,LockEdge edge,DesktopState desktop){
+    using D=w3::Desktop;
+    require(desktop()==D::locked,"lockEntry");
+    auto notice=packet(id,edge.seq,0xeb,0,0,true);
+    link.transfer(10,notice,edge.deadline);
+    require(link.completion()<edge.deadline,"lateLock");
+    auto deadline=edge.received+10000;
+    bool initial=true;
+    for(auto seq=edge.seq+1;seq && seq<UINT32_MAX;++seq){
+        require(!quitting && desktop()!=D::unavailable,"lockSession");
+        Bytes b(63);
+        link.transfer(0x8b,b,deadline);
+        const auto received=link.completion();
+        require(received<deadline && b.size()==63 && b[11]<=2 &&
+                (!initial || b[11]!=1) && b==packet(id,seq,0xeb,b[11],0,false),"lockFrame");
+        const auto current=desktop();
+        require(!quitting && current!=D::unavailable,"lockIdentity");
+        const bool unlocked=current==D::unlocked;
+        auto reply=packet(id,seq,0xeb,unlocked?0:b[11],unlocked?1:0,true);
+        link.transfer(10,reply,deadline);
+        require(link.completion()<deadline,"lateLockReply");
+        if(unlocked || b[11]==2)return;
+        initial=false;
+        deadline=received+10000;
+    }
+    throw Failure{"lockSequence",0};
+}
+
+inline void lockedTests(){
+    using D=w3::Desktop;
+    require(w3::classifyDesktop(2,2,2,WTSActive,WTS_SESSIONSTATE_LOCK)==D::locked &&
+            w3::classifyDesktop(2,2,2,WTSActive,WTS_SESSIONSTATE_UNLOCK)==D::unlocked &&
+            w3::classifyDesktop(2,2,3,WTSActive,WTS_SESSIONSTATE_LOCK)==D::unavailable &&
+            w3::classifyDesktop(2,2,2,WTSDisconnected,WTS_SESSIONSTATE_LOCK)==D::unavailable &&
+            w3::classifyDesktop(2,2,2,WTSActive,-1)==D::unavailable,"lockClassify");
+    struct MockLock {
+        uint32_t seq=9;
+        int fault=-1;
+        bool unlocking=false;
+        ULONGLONG completion()const{return GetTickCount64();}
+        void transfer(uint8_t ep,Bytes &b,ULONGLONG until){
+            require(seq<=13 && until>completion() && b.size()==63,"lockTestDeadline");
+            uint8_t route=seq<=10?0:1;
+            if(ep==0x8b){
+                b=packet(71,seq,0xeb,route,0,false);
+                if(seq==10 && fault==63)b[11]=1;
+                if(seq==11 && fault>=0 && fault<63)b[size_t(fault)]^=0x80;
+                unlocking=seq==13;
+            }else{
+                require(ep==10 && b==packet(71,seq,0xeb,unlocking?0:route,unlocking?1:0,true),"lockTestReply");
+                ++seq;
+            }
+        }
+    };
+    for(int i=-1;i<=63;++i){
+        MockLock link;
+        link.fault=i;
+        auto now=GetTickCount64();
+        bool rejected=false;
+        try{lockedHID(link,71,{9,now,now+10000},[&]{return link.unlocking?D::unlocked:D::locked;});}
+        catch(const Failure &e){require(!strcmp(e.where,"lockFrame"),"lockFault");rejected=true;}
+        require(i<0?(!rejected && link.seq==14):(rejected && link.seq<=11),"lockTest");
+    }
+    puts("PASS locked Windows HID only, neutral first, session change and 63 frame faults");
+}
+
 inline void run(uint32_t testSeed=0,bool desktop=false,bool directTest=false,bool configureLogin=false){
     bool test=testSeed!=0;
     uint8_t kind=test?(desktop?0xf7:0xf6):0xe6;
@@ -503,7 +775,16 @@ inline void run(uint32_t testSeed=0,bool desktop=false,bool directTest=false,boo
             require(!quitting && (test || w3::consoleReady()),"residentExit");
             lastFailure=step=LinkStep::idle;
             last=id;
-            if(mode==9){
+            if(mode==11){
+                require(!test,"splitMode");
+                link.guardBulk(splitDesktop);
+                try{
+                    if(splitStartup(link,id,pending))directLoop(link,id,false,pending,true);
+                }catch(const LockEdge &edge){
+                    state=7;
+                    lockedHID(link,id,edge,[]{return w3::consoleState(true);});
+                }
+            }else if(mode==9){
                 w5::alignChannel(link,id,9);
                 directLoop(link,id,test,pending);
                 if(test)return;

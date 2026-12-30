@@ -296,10 +296,12 @@ inline void pasteTests(){
     puts("PASS W7 direct disk publish twice, collision, partial cleanup, invalid names");
 }
 
-inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &next){
+// Unwind the clipboard/OLE, pending file, folder and paste handlers first.
+struct LockEdge {uint32_t seq; ULONGLONG received,deadline;};
+inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &next,bool aligned=false){
     clip::Board board(test);
     w5::Channel control{link,id,9};
-    control.control(1);control.control(2);
+    if(!aligned){control.control(1);control.control(2);}
     ExplorerPaste paste;
     pasteMenu::Receiver menu;
     ShellClipboard ole;
@@ -313,7 +315,9 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
     uint8_t previous=0;
     unsigned files=0,clips=0;
     for(uint32_t seq=1;seq<UINT32_MAX;seq++){
-        board.check();board.pump();
+        if(aligned && w3::consoleState(true)==w3::Desktop::locked){
+            // Only consume the next validated control request to signal the lock.
+        }else{board.check();board.pump();}
         require(!quitting,"residentExit");
         Bytes b(63);
         link.transfer(0x8b,b,control.deadline);
@@ -322,13 +326,17 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
         if(!test && next.take(b,id,0xe6,received))return;
         uint8_t route=b[11],action=b[12],answer=0;
         bool edge=route!=previous && route!=2,share=b[13]==1;
-        if(edge || !allowFolders || GetTickCount64()>=folders.expires)folders.reset();
+
         const bool browsing=!test && !edge && !route && !pending && action==5;
         auto expected=packet(id,seq,0xe9,route,action,false);
         expected[13]=share?1:0;
         require(route<=2 && b==expected && (seq!=1 || route==0) && (!share || edge) &&
             (!action || browsing || (share && route==1 && action<=3) ||
              (!edge && route==0 && action==4 && pending)),"directRequest");
+        if(aligned && !test && route!=2 && w3::consoleState(true)==w3::Desktop::locked)
+            throw LockEdge{seq,received,control.deadline};
+        board.check();
+        if(edge || !allowFolders || GetTickCount64()>=folders.expires)folders.reset();
         std::optional<clip::Item> item;
         if(edge){
             if(!test && !route && pending && paste.registered)pasteStatus=PasteStatus::noGesture;
@@ -379,6 +387,8 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
                 }
             }
         }
+        if(aligned && !test && route!=2 && w3::consoleState(true)==w3::Desktop::locked)
+            throw LockEdge{seq,received,control.deadline};
         board.check();
         b=packet(id,seq,0xe9,route,answer,true);
         link.transfer(10,b,control.deadline);
@@ -423,6 +433,7 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
                 pending=w5::Offer::decode(c.read(5));
                 require(!test || pending->body()==fixture.body(),"offerFixture");
                 if(!test){
+                    board.check();
                     paste.arm();
                     published=false;
                     // Only one Windows paste provider per offer. The dedicated

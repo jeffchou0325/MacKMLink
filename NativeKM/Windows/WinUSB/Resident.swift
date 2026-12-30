@@ -53,7 +53,7 @@ func priorReply(_ raw:[UInt8],current:UInt32)->Bool {
     if kind==0xd5 {
         return mode<=10 && raw==residentPulse(old,nonce,kind,mode,0,true)
     }
-    let valid=kind==0xe6 ? [2,6,7,9].contains(mode) : ((kind==0xf6 || kind==0xf7) && mode<=2) || (kind==0xf6 && mode==9)
+    let valid=kind==0xe6 ? [2,6,7,9,11].contains(mode) : ((kind==0xf6 || kind==0xf7) && mode<=2) || (kind==0xf6 && mode==9)
     return valid && raw==residentPulse(old,nonce,kind,mode,1,true)
 }
 
@@ -392,13 +392,13 @@ final class ResidentStatus:NSObject {
             } else {
                 try autoreleasepool { try withDataInterface { link,service in
                     let direct = !test || directTest
-                    let channel=try FileChannel(link,id,direct ? 9:2)
+                    let channel=try FileChannel(link,id,test ? (direct ? 9:2):11)
                     if let wait {
                         wait.show("正在連線","等待 Windows 回應。")
                         channel.pump={try wait.pump()}
                     }
                     try negotiate(channel,kind:kind,mode:channel.mode)
-                    try alignResident(channel)
+                    if test {try alignResident(channel)}
                     let probe=ResidentProbe()
                     let panel:SwitchPanel?
                     if test { panel=nil }
@@ -408,7 +408,22 @@ final class ResidentStatus:NSObject {
                     }
                     defer {panel?.finish()}
                     if direct {
-                        try directLink(channel,panel:panel,test:test)
+                        do {
+                            if let panel {
+                                try splitStartup(channel,owner:panel){panel.splitHint=$0;panel.note($0)}
+                                panel.splitHint=nil
+                                panel.note("資料通道已就緒")
+                            }
+                            try directLink(channel,panel:panel,test:test)
+                        } catch SplitEnd.quit {wait?.quit=true;return}
+                        catch let notice as LockNotice {
+                            guard let panel,!test else {throw TrialError.unexpectedInput}
+                            try panel.enterLockedMode()
+                            wait?.interrupted(DirectStop.control)
+
+                            try lockedHID(channel,after:notice.seq,owner:panel)
+                            if wait?.quit != true {throw LockNotice(seq:notice.seq)}
+                        }
                         wait?.quit=true
                         return
                     }
@@ -469,4 +484,128 @@ final class ResidentStatus:NSObject {
             alert.runModal()
         }
     }
+}
+
+// Mode 11: establish the HID lease over 3/4 before probing 1/2.
+// A route-only exchange cannot carry clipboard actions (including stale offers).
+enum SplitEnd: Error { case quit, invalid }
+func splitStartup(_ control:FileChannel, owner:SwitchOwner,
+                  note:(String)->Void = {_ in}) throws {
+    let usb=control.usb
+    var probeID=control.id
+    var seq:UInt32=0, phase:UInt8=0, remote:UInt8=0
+    var clock=ResidentClock(usb.now)
+    var next=usb.now
+    var controlFailed=false
+    control.pump={try owner.pump()}
+    defer {control.pump=nil}
+    func tick() throws -> Bool {
+        controlFailed=true
+        try owner.pump()
+        guard seq<UInt32.max else {throw SplitEnd.invalid}
+        seq+=1
+        let route=try owner.request(sequence:seq,last:false)
+        guard route<=2 else {throw SplitEnd.invalid}
+        let tx=OperationSlot(pipe:3,bytes:residentPulse(control.id,seq,0xea,route,phase,false))
+        let rx=OperationSlot(pipe:4,bytes:BridgeWire.heartbeat)
+        control.deadline=clock.deadline
+        let reply=try control.io([rx,tx])
+        if route != 2 && reply==residentPulse(control.id,seq,0xeb,0,0,true) {
+            guard let sent=tx.callbackTime,let received=rx.callbackTime else {throw SplitEnd.invalid}
+            try clock.sent(sent)
+            try clock.validated(received)
+            control.deadline=clock.deadline
+            throw LockNotice(seq:seq)
+        }
+        guard reply.count==63,phase==3 ? reply[12]==3 : (reply[12]<=2 && (remote==0 || remote==reply[12])),
+              reply==residentPulse(control.id,seq,0xea,route,reply[12],true),
+              let sent=tx.callbackTime,let received=rx.callbackTime else {throw SplitEnd.invalid}
+        try clock.sent(sent)
+        try clock.validated(received)
+        remote=reply[12]
+        if route==2 {throw SplitEnd.quit}
+        try owner.acknowledge(request:route,response:route)
+        next=usb.now+0.06
+        controlFailed=false
+        return phase==1 && remote==1 && route==0
+    }
+    do {
+        _=try tick()
+        var delay=1.0
+        while true {
+            note("鍵鼠已就緒，正在驗證資料通道")
+            let bulk=try FileChannel(usb,probeID,11)
+            bulk.pump={
+                try owner.pump()
+                if usb.now>=next {_=try tick()}
+            }
+            do {
+                for i in [2,0,1,2] {
+                    let tx=try OperationSlot(syncFrame:fixture(probeID,i,reply:false))
+                    let expected=try fixture(probeID,i,reply:true)
+                    let raw=try bulk.io([OperationSlot(dataRead:()),tx])
+                    guard raw==expected else {throw W5Error.frame}
+                }
+                try bulk.control(1)
+                try bulk.control(2)
+                phase=1
+            } catch let error as TrialError where !controlFailed && splitBulkUnavailable(error) {
+                phase=2
+            }
+            bulk.pump=nil
+            var retryAt:Double?
+            while true {
+                while usb.now<next {try owner.pump();usb.poll(maxWaitMs:5)}
+                if try tick() {control.deadline=clock.deadline;return}
+                // Both terminal states must have crossed the wire before retry.
+                if phase==2 || remote==2 {
+                    note("僅鍵鼠可用，資料通道將自動重試")
+                    guard remote != 0 else {continue}
+                    if retryAt==nil {retryAt=usb.now+delay}
+                    if let retryAt,usb.now>=retryAt {break}
+                }
+            }
+            phase=3
+            _=try tick()
+            phase=0
+            remote=0
+            probeID=probeID == UInt32.max ? 1 : probeID+1
+            delay=min(30,delay*2)
+        }
+    } catch {owner.local();throw error}
+}
+
+func splitBulkUnavailable(_ error:TrialError)->Bool {
+    if error == .timeout {return true}
+    guard case let .usb(pipe,code)=error else {return false}
+    return ["pipe 1","pipe 2","submit 1","submit 2"].contains(pipe)
+        && UInt32(bitPattern:code)==0xe00002ed
+}
+
+// Dedicated control-only frames. A fresh F1 is required after the neutral
+// exchange. Unlock returns to the resident handshake with a new session ID.
+func lockedHID(_ c:FileChannel,after:UInt32,owner:SwitchOwner) throws {
+    var seq=after
+    owner.local()
+    defer {owner.local();c.pump=nil}
+    c.pump={try owner.pump()}
+    while seq<UInt32.max-1 {
+        let initial=seq==after
+        seq+=1
+        if !initial {try owner.pump()}
+        let route:UInt8=initial ? 0 : try owner.request(sequence:seq,last:false)
+        guard route<=2 else {throw TrialError.unexpectedInput}
+        let tx=OperationSlot(pipe:3,bytes:residentPulse(c.id,seq,0xeb,route,0,false))
+        let rx=OperationSlot(pipe:4,bytes:BridgeWire.heartbeat)
+        let reply=try c.io([rx,tx])
+        guard let a=rx.callbackTime,let b=tx.callbackTime else {throw TrialError.unexpectedInput}
+        if reply==residentPulse(c.id,seq,0xeb,0,1,true) {return}
+        guard reply==residentPulse(c.id,seq,0xeb,route,0,true) else {throw TrialError.unexpectedInput}
+        c.deadline=min(a,b)+10
+        if route==2 {return}
+        if !initial {try owner.acknowledge(request:route,response:route)}
+        let next=c.usb.now+0.06
+        while c.usb.now<next {try owner.pump();c.usb.poll(maxWaitMs:5)}
+    }
+    throw TrialError.timeout
 }

@@ -110,6 +110,7 @@ private struct FinderRevision {
     }
 }
 
+struct LockNotice:Error {let seq:UInt32}
 enum DirectStop:Error {case control,clipboard}
 
 private final class DesktopDirectory {
@@ -280,7 +281,7 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
         finderRevision=try? FinderRevision(value,rev)
     }
     let fixture=FileOffer(name:"Direct+Test.bin",size:16*1048576+17)
-    try c.control(1);try c.control(2)
+    if c.mode != 11 {try c.control(1);try c.control(2)}
     let browser=test ? nil:FolderBrowser()
     if let browser {NSApp.servicesProvider=browser;browser.available=true}
     defer {if let browser {browser.cancel();NSApp.servicesProvider=nil}}
@@ -396,6 +397,12 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
             request[13]=share ? 1:0
             let rx=OperationSlot(pipe:4,bytes:BridgeWire.heartbeat),tx=OperationSlot(pipe:3,bytes:request)
             let reply=try c.io([rx,tx])
+            if !test && c.mode==11 && route != 2 &&
+                reply==residentPulse(c.id,seq,0xeb,0,0,true) {
+                guard let a=rx.callbackTime,let b=tx.callbackTime else {throw ClipError.invalid}
+                c.deadline=min(a,b)+10
+                throw LockNotice(seq:seq)
+            }
             let answer=reply[12]
             guard reply==residentPulse(c.id,seq,0xe9,route,answer,true),
                   let a=rx.callbackTime,let b=tx.callbackTime,
