@@ -4,6 +4,11 @@
 
 日常使用 [Builds/Mac/NativeKM.app](Builds/Mac/NativeKM.app/) 及 [Builds/Windows/NativeKM.exe](Builds/Windows/NativeKM.exe)。版號見 [VERSION.txt](Builds/VERSION.txt)，原始套件見 [Archive](Builds/Archive/)。以下 Latest 和雜湊目錄均為當時部署紀錄。
 
+## 9.2.0 部署（2027-01-01）
+
+- Mac 與 darkroom-win 皆從固定入口執行 9.2.0，Windows SHA-256 前綴 2A1A9BEA48。已核對 USB、資料通道、固定簽章、Dock、捷徑、登入與右鍵設定。兩個暫時排程和輔助程式已清理。[正式套件](Builds/Archive/9.2.0/)及 [9.1.1 備份](Builds/Archive/9.1.1/)均通過校驗。
+- 換版前測試版完成 Finder 右鍵多選與 Windows → Mac Finder 資料夾貼上，合成檔案與目錄雙向一致。正式版完成雙端離線回歸與重開連線核對，未重做實機傳檔。Mac 選單可檢查權限。詳見 [使用說明](Builds/README.md)。
+
 ## 9.1.1 部署（2027-01-01）
 
 - Mac 與 darkroom-win 固定入口均為 9.1.1，已核對執行中程序與資料通道、固定簽章、Dock、Windows 桌面捷徑、雙端登入與右鍵設定。兩項一般使用者暫時排程已移除。[正式套件](Builds/Archive/9.1.1/)及 [9.1.0 備份](Builds/Archive/9.1.0/)已核對。

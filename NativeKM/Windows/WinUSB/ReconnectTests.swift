@@ -33,9 +33,9 @@ func reconnectTests() throws {
     try residentSplitTests()
     for answer in UInt8.min...UInt8.max {
         let ok=validDirectAnswer(answer,route:1,edge:false,share:false,pending:true)
-        guard ok == (answer==0 || answer==4 || answer==6 || answer==7) else {throw W5Error.fixture}
+        guard ok == (answer==0 || answer==4 || answer==6 || answer==7 || answer==8) else {throw W5Error.fixture}
     }
-    for action in [UInt8(4),6,7] {
+    for action in [UInt8(4),6,7,8] {
         guard !validDirectAnswer(action,route:1,edge:false,share:false,pending:false),
               !validDirectAnswer(action,route:1,edge:true,share:true,pending:true),
               !validDirectAnswer(action,route:0,edge:false,share:false,pending:true),

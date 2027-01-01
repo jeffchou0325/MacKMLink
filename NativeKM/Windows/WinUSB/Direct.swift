@@ -113,7 +113,7 @@ private struct FinderRevision {
 struct LockNotice:Error {let seq:UInt32}
 enum DirectStop:Error {case control,clipboard}
 
-private final class DesktopDirectory {
+final class DesktopDirectory {
     let handle:FileHandle
     let identity:stat
     init?(_ url:URL) {
@@ -184,6 +184,8 @@ private struct FinderTarget {
     let title:String
     let proxy:AXUIElement
     let desktop:DesktopDirectory?
+    var snapshot:FinderAccess.Snapshot?
+    var pinned:FileHandle?
     static func current()->Self? {
         func get(_ e:AXUIElement,_ k:String)->CFTypeRef? {
             var v:CFTypeRef?
@@ -213,12 +215,35 @@ private struct FinderTarget {
         // from the title. Bind to Finder's own window and folder proxy instead.
         guard let label=get(w,"AXTitle") as? String,!label.isEmpty,
               let proxy=get(w,"AXProxy"),CFGetTypeID(proxy)==AXUIElementGetTypeID() else {return nil}
-        let doc=get(w,"AXDocument") as? String
+        let value=get(w,"AXDocument")
+        let doc=(value as? String) ?? (value as? URL)?.absoluteString
+        guard value==nil || doc != nil else {return nil}
         if let doc {
             guard let url=URL(string:doc),url.isFileURL,
                   (try? url.resourceValues(forKeys:[.volumeIsLocalKey]).volumeIsLocal)==true else {return nil}
         }
         return Self(pid:app.processIdentifier,window:w,document:doc,title:label,proxy:proxy as! AXUIElement,desktop:nil)
+    }
+    mutating func prepare()throws->FileHandle {
+        if desktop==nil && document==nil {
+            snapshot=try FinderAccess.Reader(pid).target()
+        }
+        let handle=try batchDirectory()
+        pinned=handle
+        return handle
+    }
+    func batchDirectory(confirmWindow:Bool=false)throws->FileHandle {
+        if confirmWindow,let snapshot {
+            guard try FinderAccess.Reader(pid).target()==snapshot else {throw FinderAccess.Issue.changed}
+        }
+        guard let now=Self.current(),now.pid==pid,CFEqual(window,now.window),CFEqual(proxy,now.proxy),
+              now.title==title,now.document==document else {throw W5Error.consent}
+        if let current=now.desktop,let desktop {
+            guard current.identity.st_dev==desktop.identity.st_dev,current.identity.st_ino==desktop.identity.st_ino else {throw W5Error.consent}
+            return current.handle
+        }
+        guard let raw=document ?? snapshot?.raw else {throw W5Error.consent}
+        return try FinderAccess.directory(raw,matching:pinned)
     }
     func paste(_ stage:Stage) throws {
         guard let now=Self.current(),now.pid==pid,CFEqual(window,now.window),CFEqual(proxy,now.proxy),title==now.title,document==now.document else {throw W5Error.consent}
@@ -258,14 +283,15 @@ func releaseOutbound(route:UInt8,wantsWindows:Bool)->Bool {
 // Accept either only while the matching Mac offer is still live.
 func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:Bool)->Bool {
     answer==0 || (share && route==0 && answer<=3) ||
-        (!edge && !share && route==1 && pending && (answer==4 || answer==6 || answer==7))
+        (!edge && !share && route==1 && pending && (answer==4 || answer==6 || answer==7 || answer==8))
 }
 
 // 1/2 = text/DIB on F1, 3 = metadata only, 5 = folder browser.
 // The outer pulse serial binds each exchange to this route and session.
 @MainActor func directLink(_ c:FileChannel,panel:SwitchPanel?,test:Bool)throws {
     let board=ClipBoard(test:test)
-    var source:FinderOffer?,pending:FileOffer?,returning=false
+    var source:DirectSource?,pending:FileOffer?,returning=false
+    var tree:TreeOffer?
     var previous:UInt8=0,files=0,clips=0
     var offeredRevision:Int?
     var finderRevision:FinderRevision?
@@ -300,21 +326,17 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
             return
         }
         do {
-            let candidate:FinderSource
             if let verified=finderRevision,verified.revision==revision {
-                candidate=try verified.confirmed(board.board)
-            } else {
-                candidate=try FinderCopy.syncSource(revision:revision)
-            }
-            if let refusal=SelectedFile.nameRefusal(candidate.url.lastPathComponent) {
-                panel?.transfer("檔名不符 · "+refusal.rawValue)
-                return
-            }
-            let opened=try FinderOffer(candidate)
-            if let verified=finderRevision,verified.revision==revision {
+                let opened=try FinderOffer(verified.confirmed(board.board))
                 guard opened.initial.st_ino==verified.inode,opened.initial.st_dev==verified.device else {throw FinderURLFailure.referenceIdentity}
+                source = .single(opened)
+            }else{
+                guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier=="com.apple.finder" else {throw FinderFailure.source}
+                let selected=try DirectSource.selection(board.board)
+                guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier=="com.apple.finder",
+                      board.revision==revision else {throw FinderFailure.source}
+                source=selected
             }
-            source=opened
             offeredRevision=revision
             panel?.transfer("來源已核對",active:true)
         } catch let e as FinderURLFailure {
@@ -353,7 +375,7 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
             if edge {
                 if route==0 && pending != nil && source != nil {panel?.transfer("已切回 Mac，未收到貼上要求")}
                 print("W7 edge route=\(route) share=\(share)");fflush(stdout)
-                pending=nil
+                pending=nil;tree=nil
                 finderRevision=nil
                 try panel?.watchPaste(false)
                 if share && route==1 {
@@ -370,21 +392,32 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
                 else {
                     if board.revision != board.seen {pending=nil}
                     let finder=NSWorkspace.shared.frontmostApplication?.bundleIdentifier=="com.apple.finder"
-                    if pending == nil {panel?.note("已取消單檔貼上，剪貼簿已變更")}
+                    if pending == nil {panel?.note("已取消貼上，剪貼簿已變更")}
                     try panel?.watchPaste(pending != nil && finder)
                     if pending != nil && finder && (!AXIsProcessTrusted() || !CGPreflightPostEventAccess()) {
-                        panel?.note("貼上單檔需要 NativeKM 的輔助使用與送出按鍵權限")
+                        panel?.note("貼上檔案需要 NativeKM 的輔助使用與送出按鍵權限")
                     }
                     if panel?.consumePaste()==true {
                         print("W7 finder paste gesture");fflush(stdout)
-                        guard let destination=FinderTarget.current() else {
-                            panel?.note("請確認 Finder 目的資料夾和 Mac 輔助使用權限")
-                            print("W7 finder target refused");fflush(stdout)
-                            try panel?.watchPaste(false)
-                            pending=nil
-                            return false
+                        do {
+                            guard var destination=FinderTarget.current(),let file=pending else {throw W5Error.consent}
+                            let root=try destination.prepare()
+                            guard board.revision==board.seen else {throw W5Error.consent}
+                            var replace=false
+                            if tree==nil {
+                                var info=stat()
+                                replace=fstatat(root.fileDescriptor,file.name,&info,AT_SYMLINK_NOFOLLOW)==0
+                                if replace {tree=try TreeOffer.single(file)}
+                                else if errno != ENOENT {throw W5Error.consent}
+                            }
+                            target=destination;action=replace ? 8:4
+                        } catch FinderAccess.Issue.permission {
+                            panel?.note("請在 KM 檢查 Finder 自動化權限後重試")
+                            MacPermissionReminder.shared.check()
+                        } catch {
+                            panel?.note("無法確認 Finder 目的資料夾，請檢查權限後重試")
+                            if !AXIsProcessTrusted() || !CGPreflightPostEventAccess(){MacPermissionReminder.shared.check()}
                         }
-                        target=destination;action=4
                         try panel?.watchPaste(false)
                     }
                 }
@@ -413,7 +446,11 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
             if seq==1 {try panel?.pump();print("W7 ready");fflush(stdout)}
             let nativePaste=answer==6
             var shellMove=answer==7
-            var kind=(nativePaste || shellMove) ? UInt8(4):max(action,answer)
+            if answer==8 {
+                guard !test,tree==nil,let pending else {throw W5Error.frame}
+                tree=try TreeOffer.single(pending)
+            }
+            var kind=(nativePaste || shellMove || action==8 || answer==8) ? UInt8(4):max(action,answer)
             if kind != 0 {
                 let send=route==1 || cmd != nil
                 let key=(UInt64(c.id)-1+UInt64(seq))%UInt64(UInt32.max)+1
@@ -422,22 +459,24 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
                 data.pump=c.pump
                 let originalRevision=board.revision
                 if var cmd,let browser {
-                    if let selected {cmd += try selected.offer.body()}
+                    if let selected {cmd += try selected.tree?.body ?? selected.offer.body()}
                     try data.send(5,FolderFrame.seal(cmd,data.id,false))
                     let result=try FolderFrame.open(data.read(5),data.id,true)
                     shellMove = result == [7]
                     guard !shellMove || cmd.prefix(2)==[4,2] else {throw W5Error.frame}
                     guard result != [4] || cmd.prefix(2) != [4,2] else {throw W5Error.frame}
-                    if !shellMove && result != [4] {
+                    if result==[8] && (selected==nil || cmd[1]==2) {throw W5Error.frame}
+                    if !shellMove && result != [4] && result != [8] {
                         try browser.display(result,seq,cmd)
                         try data.beat()
                         c.deadline=data.deadline
                         next=c.usb.now+0.06
                         return false
                     }
-                    guard let selected,browser.source === selected,panel?.state.wants==false else {throw W5Error.consent}
+                    guard let selected,selected.same(browser.source),(selected.tree==nil || result==[8]),panel?.state.wants==false else {throw W5Error.consent}
                     browser.available=false;browser.cancel()
-                    pending=selected.offer
+                    pending=selected.offer;tree=selected.tree
+                    if result==[8] && tree==nil {tree=try TreeOffer.single(selected.offer)}
                     kind=4
                 }
                 func beat() throws {
@@ -451,14 +490,41 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
                     if send {
                         pending=test ? fixture:source?.offer
                         guard let pending else {throw W5Error.consent}
-                        try data.send(5,pending.body())
+                        tree=source?.tree
+                        try data.send(5,tree?.body ?? pending.body())
                     } else {
-                        pending=try FileOffer.decode(data.read(5))
+                        let raw=try data.read(5)
+                        tree=raw.starts(with:TreeOffer.magic) ? try TreeOffer.decode(raw):nil
+                        pending=try tree?.marker ?? FileOffer.decode(raw)
                         if test && pending != fixture {throw W5Error.fixture}
                     }
                     try beat()
-                    if send {panel?.transfer("已送檔案資訊，等候 Ctrl+V 或檔案總管貼上",active:true)}
+                    if send {panel?.transfer("已送檔案資訊，等候 Ctrl+V 或 NativeKM 右鍵貼上",active:true)}
                     print("W7 offer only");fflush(stdout)
+                } else if kind==4,let group=tree {
+                    guard !nativePaste,!shellMove,!test,let panel else {throw W5Error.frame}
+                    var sender:TreeSource?
+                    if send {
+                        guard let batch=try (selected ?? source)?.batchSource(),batch.tree.body==group.body else {throw W5Error.consent}
+                        sender=batch
+                    }
+                    let root=target?.pinned
+                    let expectedRevision=selected==nil ? board.seen:originalRevision
+                    try data.beat()
+                    let done=try transferTree(group,data,sender,root,panel,confirm:{
+                        _=try target?.batchDirectory(confirmWindow:true)
+                    }){
+                        guard board.revision==expectedRevision,panel.state.wants==(route==1),
+                              data.usb.now<data.deadline else {throw W5Error.consent}
+                        if route==1 {
+                            guard panel.state.active else {throw W5Error.consent}
+                            try panel.acknowledge(request:1,response:1)
+                        }
+                        _=try target?.batchDirectory()
+                    }
+                    panel.endProgress()
+                    panel.transfer(done ? "已驗證並寫入目的地":"已取消傳送")
+                    pending=nil;tree=nil;source=nil
                 } else {
                     let offer:FileOffer
                     if kind==4 {
@@ -511,7 +577,10 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
                         guard try data.read(6+offer.count)==proof else {throw W5Error.integrity}
                         if let stage {
                             try stage.finish(offer)
-                            if let target {try publishDirect(stage,board);try target.paste(stage)}
+                            if let target {
+                                _=try target.batchDirectory(confirmWindow:true)
+                                try publishDirect(stage,board);try target.paste(stage)
+                            }
                         } else {
                             let v=ClipValue(kind:kind,bytes:incoming)
                             guard try board.publish(v,board.seen) else {throw ClipError.conflict}
@@ -537,7 +606,7 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
             }
             try panel?.acknowledge(request:route,response:route)
             if pending != nil && route==0 && edge {
-                panel?.note("已收到單檔資訊，請到 Finder 或桌面按 ⌘V")
+                panel?.note(tree==nil ? "已收到單檔資訊，請到 Finder 或桌面按 ⌘V":"已收到整批清單，請到 Finder 或桌面按 ⌘V")
             }
             previous=route
             next=c.usb.now+(pending == nil ? 0.06:0.02)

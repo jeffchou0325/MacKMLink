@@ -1,10 +1,10 @@
 # MacKMLink
 
-透過 HAGIBIS USB 3.0 Data KM Link Hub 連接 Mac 與 Windows。[NativeKM 9.1.1](NativeKM/Windows/WinUSB/README.md) 提供 Mac 與 Windows 原生常駐程式，支援 F1 鍵鼠切換、圖文剪貼簿及雙向單檔傳輸。
+透過 HAGIBIS USB 3.0 Data KM Link Hub 連接 Mac 與 Windows。[NativeKM 9.2.0](NativeKM/Windows/WinUSB/README.md) 提供 Mac 與 Windows 原生常駐程式，支援 F1 鍵鼠切換、圖文剪貼簿及雙向傳送多個檔案及資料夾。
 
 ## 開啟 NativeKM
 
-兩端請使用同版。9.1.1 支援中文檔名，接上相容 USB 橋接器後會自動嘗試連線，不需要配對。**限可信任且獲准使用的設備**。程式不驗證對端身分，傳輸未加密。Windows 解鎖時，對端可操作鍵鼠及同步資料。已連線後鎖定 Windows，仍可用 F1 切入並手動解鎖，期間暫停資料同步。
+兩端請使用同版。9.2.0 支援中文檔名，接上相容 USB 橋接器後會自動嘗試連線，不需要配對。**限可信任且獲准使用的設備**。程式不驗證對端身分，傳輸未加密。Windows 解鎖時，對端可操作鍵鼠及同步資料。已連線後鎖定 Windows，仍可用 F1 切入並手動解鎖，期間暫停資料同步。
 
 | 平台 | clone 後直接開啟 | 單獨下載 |
 |---|---|---|
@@ -13,9 +13,10 @@
 
 [目前版號](Builds/VERSION.txt) · [登入自動啟動、舊捷徑與歷史版本](Builds/README.md)
 
-- Mac 使用固定簽章。F1 切到 Windows 後，短按 Caps Lock 切中英文，長按切換大小寫，單按 Shift 不切換輸入法。首次使用需確認 macOS 已允許 NativeKM 輸入監控。其他 Mac 不會自動信任本機簽章或沿用本機授權。
-- 在 Finder 選取單一檔案後，可用「服務 → 傳送到 Windows…」選擇目的資料夾。Windows 本次連線的瀏覽及傳入許可預設開啟，可在系統匣取消。
+- Mac 使用固定簽章。F1 切到 Windows 後，短按 Caps Lock 切中英文，長按切換大小寫，單按 Shift 不切換輸入法。從 KM 選單的「檢查 Mac 權限…」可確認輸入監控、輔助使用及 Finder 自動化授權。其他 Mac 不會自動信任本機簽章或沿用本機授權。
+- 在 Finder 選取檔案或資料夾後，可用「服務 → 傳送到 Windows…」選擇目的資料夾。Windows 本次連線的瀏覽及傳入許可預設開啟，可在系統匣取消。
 - 從 Finder 複製後按 F1，可在 Windows 直接按 Ctrl+V。要用滑鼠貼上，先在 Windows 系統匣註冊「從 Mac 貼上檔案」，再從桌面或資料夾空白處選用 NativeKM 專用命令。
+- 從 Windows 複製後，保留檔案總管的選取狀態，按 F1 回到 Mac，在 Finder 按 ⌘V。遇到同名檔案時，接收端可逐檔確認覆蓋或取消整批。
 
 [Mac 打包與簽章](NativeKM/Windows/WinUSB/MacApp/README.md) · [雙端操作及限制](NativeKM/Windows/WinUSB/README.md)
 

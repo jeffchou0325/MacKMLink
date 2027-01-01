@@ -65,6 +65,12 @@ static void vectorTest(uint32_t id){
         auto reply=fixture(id,i,true);
         require(bool(dst.write(reinterpret_cast<char*>(reply.data()),frameSize)),"writeFixture");
     }
+    auto tree=w6::treeFixture::vector(id,false);
+    Bytes observed(tree.size());
+    require(bool(src.read(reinterpret_cast<char*>(observed.data()),std::streamsize(observed.size()))) && observed==tree,"treeVector");
+    w6::treeFixture::receiveVector(observed,id);
+    auto batch=w6::treeFixture::vector(id,true);
+    require(bool(dst.write(reinterpret_cast<char*>(batch.data()),std::streamsize(batch.size()))),"treeReply");
     dst.close();
     require(src.peek()==EOF && !src.bad() && bool(dst),"fileSize");
     puts("PASS windows synthetic frames=3");
@@ -148,7 +154,7 @@ int main(int argc,char **argv){
             w2::tests();
             w3::tests();
             clip::tests();
-            w5::tests();w6::tests();w6::splitTests();w6::splitConcurrentTest();w6::lockedTests();w6::boundaryTests();w6::handoff::tests();w6::preference::tests();w6::loginTests();w6::pasteTests();w6::shellMoveJob::tests();w6::pasteMenu::tests();w6::folderTests();shellfile::tests();
+            w5::tests();w6::tests();w6::splitTests();w6::splitConcurrentTest();w6::lockedTests();w6::boundaryTests();w6::handoff::tests();w6::preference::tests();w6::loginTests();w6::pasteTests();w6::shellMoveJob::tests();w6::pasteMenu::tests();w6::folderTests();w6::treeFixture::tests();shellfile::tests();
             std::vector<uint8_t> b={9,2,46,0,1,1,0,128,50,9,4,5,0,4,255,0,0,0};
             for(int a:{8,137,10,139})b.insert(b.end(),{7,5,uint8_t(a),2,0,2,0});
             require(valid(parseConfig(b.data(),b.size())),"fixture");

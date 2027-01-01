@@ -283,7 +283,10 @@ final class ResidentStatus:NSObject {
         item.button?.action=#selector(toggle)
         item.button?.setAccessibilityLabel("NativeKM")
         let controller=NSViewController()
-        controller.view=NSView(frame:NSRect(x:0,y:0,width:350,height:252))
+        controller.view=NSView(frame:NSRect(x:0,y:0,width:350,height:288))
+        let permissions=NSButton(title:"檢查 Mac 權限…",target:self,action:#selector(checkPermissions))
+        permissions.frame=NSRect(x:10,y:248,width:330,height:32)
+        controller.view.addSubview(permissions)
         status.font = .boldSystemFont(ofSize:14)
         status.frame=NSRect(x:16,y:212,width:318,height:24)
         detail.frame=NSRect(x:16,y:153,width:318,height:55)
@@ -325,6 +328,10 @@ final class ResidentStatus:NSObject {
         vendorReturn.isEnabled=canReturn
         if vendor {item.button?.title="KM 原廠"}
         else if item.button?.title=="KM 原廠" {item.button?.title="KM"}
+    }
+    @objc @MainActor private func checkPermissions(){
+        popover.performClose(nil)
+        MacPermissionReminder.shared.check(manual:true)
     }
     @objc func toggle(){
         guard let button=item.button else {return}
@@ -370,6 +377,7 @@ final class ResidentStatus:NSObject {
     defer {close(lock)}
     guard flock(lock,LOCK_EX|LOCK_NB)==0 else {throw TrialError.vendorActive}
     let wait=test ? nil : ResidentStatus()
+    if !test {MacPermissionReminder.shared.check()}
     defer {wait?.finish()}
     var inject=test && !desktop
     var phase=0,lastID:UInt32=0,failures=0

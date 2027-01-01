@@ -15,11 +15,13 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>9.1.1</string>
+	<string>9.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>9.1.1</string>
+	<string>9.2.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>NativeKM 需要向 Finder 核對選取項目與前景資料夾，避免傳錯檔案或貼到錯誤位置。</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSServices</key>
@@ -43,6 +45,6 @@
 		</dict>
 	</array>
 	<key>NativeKMBuild</key>
-	<string>8518B8736C</string>
+	<string>2A1A9BEA48</string>
 </dict>
 </plist>

@@ -75,7 +75,7 @@ struct FolderPage {
     }
     private var generation:UInt32=0
     private var command:[UInt8]?
-    private(set) var source:FinderOffer?
+    private(set) var source:DirectSource?
     var available=false
     var busy=false
     override init(){
@@ -106,12 +106,17 @@ struct FolderPage {
     @objc func sendToWindows(_ board:NSPasteboard,userData:String?,error failure:AutoreleasingUnsafeMutablePointer<NSString?>){
         guard available,!busy,command==nil,source==nil else {failure.pointee="請回到 Mac 並等候目前操作完成";return}
         do {
-            let selected=try FinderCopy.extract(board.pasteboardItems ?? [],types:board.types ?? [],filenames:{board.propertyList(forType:FinderCopy.legacy)})
-            source=try FinderOffer(selected)
-            window.title="傳送到 Windows · "+selected.url.lastPathComponent
+            let (selected,count)=try FinderAccess.service(board)
+            source=selected
+            window.title="傳送到 Windows · "+(selected.tree.map{"已選 \(count) 項，共 \($0.nodes.count) 項"} ?? selected.offer.name)
             window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
             home()
-        } catch {failure.pointee="請選擇一個可讀取、檔名符合限制的本機一般檔案"}
+        } catch FinderAccess.Issue.permission {
+            MacPermissionReminder.shared.check()
+            failure.pointee="請在 KM 檢查 Finder 自動化權限，再重新選取"
+        } catch is FinderAccess.Issue {
+            failure.pointee="無法核對 Finder 選取項目，請重新選取後再試"
+        } catch {failure.pointee="請選擇可讀取且名稱符合限制的本機檔案或資料夾"}
     }
     func numberOfRows(in tableView:NSTableView)->Int {page?.names.count ?? 0}
     func tableView(_ tableView:NSTableView,objectValueFor column:NSTableColumn?,row:Int)->Any? {page?.names[row]}

@@ -19,13 +19,15 @@ struct FinderSource {
     private struct Identity: Equatable {
         let device: dev_t
         let inode: ino_t
+        let isDirectory:Bool
 
-        init(_ info: stat) throws {
-            guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
+        init(_ info: stat, directory:Bool=false) throws {
+            guard (info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1) || (directory && info.st_mode & S_IFMT == S_IFDIR) else {
                 throw FinderURLFailure.referenceType
             }
             device = info.st_dev
             inode = info.st_ino
+            isDirectory = info.st_mode & S_IFMT == S_IFDIR
         }
     }
 
@@ -36,24 +38,30 @@ struct FinderSource {
         identity = nil
     }
 
-    private static func identityAtPath(_ url: URL) throws -> Identity {
+    private static func identityAtPath(_ url: URL, directory:Bool=false) throws -> Identity {
         var info = stat()
         guard url.withUnsafeFileSystemRepresentation({ path in
             guard let path else { return false }
             return lstat(path,&info) == 0
         }) else { throw FinderURLFailure.unresolvedReference }
-        return try Identity(info)
+        return try Identity(info,directory:directory)
     }
 
-    fileprivate init(_ url: URL, reference: String) throws {
+    #if NATIVEKM_W5
+    init(batchChild url:URL){self.init(url)}
+    #endif
+    fileprivate init(_ url: URL, reference: String, directory:Bool=false) throws {
         self.url = url
-        let original = try Self.identityAtPath(url)
-        guard try Self.nativeReference(url).utf8.elementsEqual(reference.utf8),
-              try Self.identityAtPath(url) == original else { throw FinderURLFailure.referenceIdentity }
+        let original = try Self.identityAtPath(url,directory:directory)
+        let canonical=try Self.nativeReference(url)
+        let matches=canonical.utf8.elementsEqual(reference.utf8) ||
+            (original.isDirectory && canonical.hasSuffix("/") && canonical.dropLast().utf8.elementsEqual(reference.utf8))
+        guard matches,
+              try Self.identityAtPath(url,directory:directory) == original else { throw FinderURLFailure.referenceIdentity }
         identity = original
     }
 
-    fileprivate static func nativeReference(_ url: URL) throws -> String {
+    static func nativeReference(_ url: URL) throws -> String {
         // A previously bridged URL can retain the prior file's reference after a rename.
         // Rebuild from the validated absolute string so this lookup observes the path now.
         guard let fresh = CFURLCreateWithString(nil,url.absoluteString as CFString,nil),
@@ -66,9 +74,10 @@ struct FinderSource {
     // Bind the native round trip to the actual descriptor, including across the modal confirmation.
     func verify(_ fd: Int32) throws {
         guard let identity else { return }
+        let directory=identity.isDirectory
         var opened = stat()
-        guard fstat(fd,&opened) == 0, try Identity(opened) == identity,
-              try Self.identityAtPath(url) == identity else { throw FinderURLFailure.referenceIdentity }
+        guard fstat(fd,&opened) == 0, try Identity(opened,directory:directory) == identity,
+              try Self.identityAtPath(url,directory:directory) == identity else { throw FinderURLFailure.referenceIdentity }
     }
 }
 
@@ -105,9 +114,37 @@ enum FinderCopy {
         return source
     }
 
-    private static func validate(_ raw: String, allowReference: Bool) throws -> FinderSource {
+    #if NATIVEKM_W5
+    static func verifiedURL(_ raw:String)throws->FinderSource {
+        try validate(raw,allowReference:true,directory:true)
+    }
+    @MainActor static func batch(_ board:NSPasteboard)throws->[FinderSource]{
+        let rev=board.changeCount, items=board.pasteboardItems ?? []
+        guard !items.isEmpty,items.count<=Fragment.capacity/25 else {throw FinderFailure.count}
+        let types=(board.types ?? [])+items.flatMap{$0.types}
+        guard blocked.isDisjoint(with:types.map(\.rawValue)) else {throw FinderFailure.blocked}
+        let roots=try items.map{item -> FinderSource in
+            guard item.types.contains(.fileURL),let raw=item.string(forType:.fileURL) else {throw FinderFailure.missingURL}
+            return try validate(raw,allowReference:true,directory:true)
+        }
+        if types.contains(legacy){
+            guard let paths=board.propertyList(forType:legacy) as? [String],paths.count==roots.count,
+                  zip(paths,roots).allSatisfy({$0.utf8.elementsEqual($1.url.path.utf8)}) else {throw FinderFailure.conflictingPaths}
+        }
+        guard board.changeCount==rev else {throw FinderFailure.source}
+        return roots
+    }
+    #endif
+    private static func validate(_ raw: String, allowReference: Bool, directory:Bool=false) throws -> FinderSource {
         // Preserve the original validation order. A secondary fault must not hide the first.
         guard raw.utf8.count <= 12288 else { throw FinderURLFailure.tooLong }
+        if directory && raw.hasSuffix("/") {
+            guard !raw.hasSuffix("//") else {throw FinderURLFailure.emptyComponent}
+            let source=try validate(String(raw.dropLast()),allowReference:allowReference,directory:true)
+            var st=stat()
+            guard lstat(source.url.path,&st)==0,st.st_mode&S_IFMT==S_IFDIR else {throw FinderURLFailure.trailingSlash}
+            return source
+        }
         guard raw.hasPrefix("file:///") else {
             if raw.hasPrefix("file://localhost/") { throw FinderURLFailure.localhost }
             if raw.hasPrefix("file://") { throw FinderURLFailure.authority }
@@ -137,8 +174,8 @@ enum FinderCopy {
                   let resolved = CFURLCreateFilePathURL(nil,ref,nil)?.takeRetainedValue(),
                   !CFURLIsFileReferenceURL(resolved), let value = CFURLGetString(resolved)
             else { throw FinderURLFailure.unresolvedReference }
-            let local = try validate(value as String,allowReference:false)
-            return try FinderSource(local.url,reference:raw)
+            let local = try validate(value as String,allowReference:false,directory:directory)
+            return try FinderSource(local.url,reference:raw,directory:directory)
         }
         let components = path.split(separator:"/",omittingEmptySubsequences:false)
         guard components.count > 1, components.first == "" else { throw FinderURLFailure.absolutePath }

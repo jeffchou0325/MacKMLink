@@ -3,6 +3,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <memory>
+#include <set>
 #include <sddl.h>
 #include <exdisp.h>
 #include <shlguid.h>
@@ -310,7 +311,8 @@ inline bool desktopFront(HWND w){
     return list && (w==root || w==list || w==view) && IsWindowVisible(list) &&
            GetGUIThreadInfo(0,&info) && info.hwndFocus==list;
 }
-inline bool selectedDesktop(IShellWindows *windows,HWND foreground,const std::wstring &path){
+#include "tree_source.hpp"
+inline bool selectedDesktop(IShellWindows *windows,HWND foreground,const std::vector<std::wstring> &paths){
     using Microsoft::WRL::ComPtr;
     VARIANT loc{},root{};
     loc.vt=VT_I4;loc.lVal=CSIDL_DESKTOP;
@@ -328,23 +330,28 @@ inline bool selectedDesktop(IShellWindows *windows,HWND foreground,const std::ws
         FAILED(service->QueryService(SID_STopLevelBrowser,IID_PPV_ARGS(browser.GetAddressOf()))) ||
         !browser || FAILED(browser->QueryActiveShellView(view.GetAddressOf())) || !view ||
         FAILED(view.As(&folder)) || FAILED(folder->GetSelection(FALSE,selected.GetAddressOf())) ||
-        !selected || FAILED(selected->GetCount(&count)) || count!=1 ||
-        FAILED(selected->GetItemAt(0,item.GetAddressOf())) || !item)return false;
-    PWSTR value=nullptr;
-    if(FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&value)) || !value)return false;
-    bool matches=path==value;
-    CoTaskMemFree(value);
-    return matches && desktopFront(foreground);
+        !selected || FAILED(selected->GetCount(&count)) || count!=paths.size())return false;
+    std::set<std::wstring> expected(paths.begin(),paths.end());
+    for(DWORD i=0;i<count;++i){
+        item.Reset();
+        if(FAILED(selected->GetItemAt(i,item.GetAddressOf())) || !item)return false;
+        PWSTR value=nullptr;
+        if(FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&value)) || !value)return false;
+        const bool match=expected.erase(value)==1;
+        CoTaskMemFree(value);
+        if(!match)return false;
+    }
+    return expected.empty() && desktopFront(foreground);
 }
 // Resolve the actual foreground selection independently of any advertised stream.
-inline bool selectedLocal(HWND foreground,const std::wstring &path){
+inline bool selectedLocal(HWND foreground,const std::vector<std::wstring> &paths){
     using Microsoft::WRL::ComPtr;
     require(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)),"shellInit");
     struct Apartment {~Apartment(){CoUninitialize();}} apartment;
     ComPtr<IShellWindows> windows;
     require(SUCCEEDED(CoCreateInstance(CLSID_ShellWindows,nullptr,CLSCTX_LOCAL_SERVER,
                                       IID_PPV_ARGS(windows.GetAddressOf()))),"shellWindows");
-    if(desktopFront(foreground))return selectedDesktop(windows.Get(),foreground,path);
+    if(desktopFront(foreground))return selectedDesktop(windows.Get(),foreground,paths);
     long n=0;
     require(SUCCEEDED(windows->get_Count(&n)) && n>0 && n<=256,"shellCount");
     unsigned matching=0;
@@ -362,14 +369,19 @@ inline bool selectedLocal(HWND foreground,const std::wstring &path){
         index.lVal=0;
         if(FAILED(browser->get_Document(&doc)) || !doc || FAILED(doc.As(&folder)) ||
            FAILED(folder->SelectedItems(&items)) || !items || FAILED(items->get_Count(&count)) ||
-           count!=1 || FAILED(items->Item(index,&item)) || !item)continue;
-        VARIANT_BOOL disk=VARIANT_FALSE;
-        BSTR value=nullptr;
-        if(FAILED(item->get_IsFileSystem(&disk)) || disk!=VARIANT_TRUE ||
-           FAILED(item->get_Path(&value)) || !value)continue;
-        bool same=path.size()==SysStringLen(value) && path==value;
-        SysFreeString(value);
-        if(same)++matching;
+           count<=0 || size_t(count)!=paths.size())continue;
+        std::set<std::wstring> expected(paths.begin(),paths.end());
+        for(long j=0;j<count;++j){
+            index.lVal=j;item.Reset();
+            VARIANT_BOOL disk=VARIANT_FALSE;
+            BSTR value=nullptr;
+            if(FAILED(items->Item(index,&item)) || !item || FAILED(item->get_IsFileSystem(&disk)) ||
+               disk!=VARIANT_TRUE || FAILED(item->get_Path(&value)) || !value)return false;
+            bool same=expected.erase(std::wstring(value,SysStringLen(value)))==1;
+            SysFreeString(value);
+            if(!same)return false;
+        }
+        if(expected.empty())++matching;
     }
     return matching==1 && GetForegroundWindow()==foreground;
 }
@@ -382,6 +394,7 @@ inline bool permittedFormats(bool wide,bool ansi,bool stream,bool explorerOwner)
 }
 // The desktop path accepts a new local Explorer copy only. No path from argv or USB.
 struct Deferred {
+    std::unique_ptr<TreeSource> tree;
     std::wstring path;
     Offer offer{};
     std::unique_ptr<Handle> file;
@@ -403,7 +416,8 @@ struct Deferred {
             !CompareFileTime(&identity.ftCreationTime,&current.ftCreationTime),"sourceChanged");
     }
 };
-inline Deferred inspectCopy(clip::Board &board){
+inline Deferred inspectCopy(clip::Board &board,bool batch=false){
+    std::vector<std::wstring> paths;
     Deferred result;
     auto &o=result.offer;
     auto rev=board.revision();
@@ -431,13 +445,26 @@ inline Deferred inspectCopy(clip::Board &board){
         require(effect.p && GlobalSize(effect.h)>=4 && copyEffect(word(static_cast<const uint8_t*>(effect.p)),owner==shell),"copyOnly");
         auto data=HDROP(GetClipboardData(CF_HDROP));
         wchar_t buf[MAX_PATH]{};
-        require(data && DragQueryFileW(data,0xffffffff,nullptr,0)==1,"singleFile");
-        auto n=DragQueryFileW(data,0,nullptr,0);
-        require(n>0 && n<MAX_PATH && DragQueryFileW(data,0,buf,MAX_PATH)==n,"copyPath");
-        path.assign(buf,n);
+        UINT count=data?DragQueryFileW(data,0xffffffff,nullptr,0):0;
+        require(count && (batch?count<=capacity/25:count==1),"selectionCount");
+        for(UINT i=0;i<count;++i){
+            auto n=DragQueryFileW(data,i,nullptr,0);
+            require(n>0 && n<MAX_PATH && DragQueryFileW(data,i,buf,MAX_PATH)==n,"copyPath");
+            paths.emplace_back(buf,n);
+        }
     }
-    local(path);
-    require(selectedLocal(foreground,path) && rev==board.revision(),"selectionMismatch");
+    path=paths.front();
+    for(const auto &p:paths)local(p);
+    require(selectedLocal(foreground,paths) && rev==board.revision(),"selectionMismatch");
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    require(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&info),"sourceAttributes");
+    if(batch && (paths.size()>1 || (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) ||
+        (!info.nFileSizeLow && !info.nFileSizeHigh))){
+        result.tree=std::make_unique<TreeSource>(paths);
+        require(rev==board.revision() && selectedLocal(foreground,paths) && rev==board.revision(),"selectionChanged");
+        result.offer=result.tree->tree.marker();result.revision=rev;
+        return result;
+    }
     auto leaf=path.substr(path.find_last_of(L'\\')+1);
     o.name=wireName(leaf);
     require(safe(o.name),"fileName");

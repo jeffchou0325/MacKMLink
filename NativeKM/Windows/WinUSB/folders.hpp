@@ -16,6 +16,7 @@ struct FolderSession {
     std::vector<std::wstring> rows;
     HANDLE cursor=INVALID_HANDLE_VALUE;
     Bytes childOffer;
+    std::optional<w5::Tree> batch;
     uint32_t generation=0;
     ULONGLONG expires=0;
     void stopSearch(){
@@ -23,7 +24,7 @@ struct FolderSession {
         cursor=INVALID_HANDLE_VALUE;
     }
     void reset(){
-        stopSearch();childOffer.clear();folder.reset();rows.clear();generation=0;expires=0;
+        stopSearch();batch.reset();childOffer.clear();folder.reset();rows.clear();generation=0;expires=0;
     }
     ~FolderSession(){allowFolders=false;reset();}
     static bool safeLeaf(const std::wstring &s){
@@ -121,7 +122,15 @@ struct FolderSession {
                 case 3:require(cursor!=INVALID_HANDLE_VALUE,"folderPage");break;
                 case 4:{
                     require(folder!=nullptr && allowFolders,"folderTarget");
-                    offer=w5::Offer::decode(Bytes(cmd.begin()+6,cmd.end()));
+                    Bytes metadata(cmd.begin()+6,cmd.end());
+                    if(w5::Tree::tagged(metadata)){
+                        require(!cmd[1],"batchAction");
+                        batch=w5::Tree::decode(metadata);
+                        offer=batch->marker();
+                        stopSearch();rows.clear();generation=0;
+                        return {8};
+                    }
+                    offer=w5::Offer::decode(metadata);
                     using Access=PasteFolder::Access;
                     auto access=folder->preflight(offer);
                     if(cmd[1]){
@@ -141,7 +150,11 @@ struct FolderSession {
                         childOffer=offer.body();
                         return {5};
                     }
-                    if(access==Access::collision){reset();return {3};}
+                    if(access==Access::collision){
+                        batch=w5::Tree::single(offer);
+                        stopSearch();rows.clear();generation=0;
+                        return {8};
+                    }
                     if(access!=Access::ready){reset();return {6};}
                     stopSearch();rows.clear();generation=0;
                     stage=std::make_unique<w5::Stage>(folder->path,folder->root);
@@ -205,7 +218,7 @@ inline void folderTests(){
     auto path=f.folder->install(*stage,offer);
     stage.reset();
     f.page(false,13);
-    require(f.request(send,15,offer,stage)==Bytes{3} && !stage,"folderCollision");
+    require(f.request(send,15,offer,stage)==Bytes{8} && !stage && f.batch && f.batch->body==w5::Tree::single(offer).body,"folderCollision");
     require(DeleteFileW(path.c_str())!=FALSE,"folderCleanup");
     puts("PASS Windows folder selection, consent, stale request and collision");
 }

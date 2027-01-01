@@ -1,2 +1,2 @@
-Mac 9.1.1
-Windows 9.1.1
+Mac 9.2.0
+Windows 9.2.0

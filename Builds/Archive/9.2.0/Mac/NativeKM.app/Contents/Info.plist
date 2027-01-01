@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>NativeKM</string>
+	<key>CFBundleExecutable</key>
+	<string>NativeKM</string>
+	<key>CFBundleIconFile</key>
+	<string>NativeKM.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.nativekm.w6</string>
+	<key>CFBundleName</key>
+	<string>NativeKM</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>9.2.0</string>
+	<key>CFBundleVersion</key>
+	<string>9.2.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>NativeKM 需要向 Finder 核對選取項目與前景資料夾，避免傳錯檔案或貼到錯誤位置。</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>傳送到 Windows…</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>sendToWindows</string>
+			<key>NSPortName</key>
+			<string>NativeKM</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.file-url</string>
+			</array>
+		</dict>
+	</array>
+	<key>NativeKMBuild</key>
+	<string>2A1A9BEA48</string>
+</dict>
+</plist>

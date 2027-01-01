@@ -18,11 +18,11 @@ BASE = Path(__file__).resolve().parent
 HOST = 'darkroom-win'
 PS = Path.home()/'.local/bin/darkroom-ps'
 ENV = dict(os.environ, DARKROOM_HOST=HOST)
-FILES = ['main.cpp','ShellCallerTests.cpp','usb.hpp','session.hpp','wire.hpp','lifecycle.hpp','switch.hpp','caps.hpp','clipwire.hpp','clipboard.hpp','cliplink.hpp','filelink.hpp','resident.hpp','direct.hpp','shell_move.hpp','paste_menu.hpp','folders.hpp','shell_clipboard.hpp','shell_transfer.hpp','shell_gate.hpp','shell_progress.hpp','virtual_file.hpp','virtual_file_tests.hpp','login.hpp','login_default.hpp','vendor_login.hpp','NativeKM.rc','.build/NativeKM.ico','build.cmd']
+FILES = ['main.cpp','ShellCallerTests.cpp','usb.hpp','session.hpp','wire.hpp','lifecycle.hpp','switch.hpp','caps.hpp','clipwire.hpp','clipboard.hpp','cliplink.hpp','filelink.hpp','tree_source.hpp','tree_receive.hpp','resident.hpp','direct.hpp','shell_move.hpp','paste_menu.hpp','folders.hpp','shell_clipboard.hpp','shell_transfer.hpp','shell_gate.hpp','shell_progress.hpp','virtual_file.hpp','virtual_file_tests.hpp','login.hpp','login_default.hpp','vendor_login.hpp','NativeKM.rc','.build/NativeKM.ico','build.cmd']
 SCP = ['scp','-q','-o','BatchMode=yes','-o','ConnectTimeout=6']
 REMOTE = 'NativeKM-W1'
 PEER = BASE/'.build/peer'
-MAC_FILES = [PEER, BASE/"MacApp/icon.swift", BASE/'Resident.swift', BASE/'Direct.swift', BASE/'FolderBrowser.swift', BASE/'FinderService.swift', BASE/'MacApp/Info.plist', BASE/'ReconnectTests.swift', BASE/'Login.swift', BASE/'FileLink.swift',
+MAC_FILES = [PEER, BASE/"MacApp/icon.swift", BASE/'Resident.swift', BASE/'Direct.swift', BASE/'BatchLink.swift', BASE/'FinderAccess.swift', BASE/'FolderBrowser.swift', BASE/'FinderService.swift', BASE/'MacApp/Info.plist', BASE/'ReconnectTests.swift', BASE/'Login.swift', BASE/'FileLink.swift',
              *(BASE/'../../Bridge/Continuous'/f for f in ['FinderCopy.swift','SelectedFile.swift','FileFrameGuard.swift']), BASE/'ClipWire.swift', BASE/'ClipBoard.swift', BASE/'ClipLink.swift',
              *(BASE/'../../Bridge'/f for f in ['ImageClipboard/Bitmap.swift','ImageClipboard/ImageWire.swift',
                                             'Continuous/MacTextPort.swift','Continuous/MacScreenshot.swift']), BASE/'main.swift', BASE/'Simulation.swift', BASE/'Lifecycle.swift', BASE/'SwitchState.swift', BASE/'CapsGesture.swift', BASE/'SwitchInput.swift', BASE/'SwitchBridge.h', BASE/'../../USB.h', BASE/'build-mac.sh',
@@ -106,7 +106,7 @@ foreach($k in $files.Keys){if((Get-FileHash -LiteralPath $k).Hash -ne $files[$k]
 if ($LASTEXITCODE) {exit $LASTEXITCODE}
 (Get-FileHash .\NativeKM.exe).Hash''')
     print(out,flush=True)
-    if not all(x in out for x in ('PASS two validated elevation retries','PASS one validated elevation retry','PASS elevation replay: PEPDA preDuplicate vs PEA external abort','PASS IFileOperation first HRESULT','PASS IFileOperation same-volume move','PASS wire and fail-stop transport','PASS descriptors','PASS W4 windows bounds','PASS W5 windows metadata','PASS W6 embedded icon','PASS shell virtual file metadata','PASS resident shell owner','PASS separate Explorer policy','PASS hidden dialog progress','PASS early dialog baseline','PASS tray registration actions','PASS console-free menu launch','PASS file menu verbs','PASS COM cross-process caller identity')):
+    if not all(x in out for x in ('PASS Windows standalone conflict','PASS Windows resident batch receive','PASS Windows tree manifest','PASS two validated elevation retries','PASS one validated elevation retry','PASS elevation replay: PEPDA preDuplicate vs PEA external abort','PASS IFileOperation first HRESULT','PASS IFileOperation same-volume move','PASS wire and fail-stop transport','PASS descriptors','PASS W4 windows bounds','PASS W5 windows metadata','PASS W6 embedded icon','PASS shell virtual file metadata','PASS resident shell owner','PASS separate Explorer policy','PASS hidden dialog progress','PASS early dialog baseline','PASS tray registration actions','PASS console-free menu launch','PASS file menu verbs','PASS COM cross-process caller identity')):
         raise SystemExit('Windows build/test failed')
     exe = out.splitlines()[-1]
     if len(exe)!=64 or any(c not in '0123456789ABCDEF' for c in exe):
@@ -149,6 +149,7 @@ def vectors(name,exe,seed):
         wrong=f'{(int(seed,16)%0xffffffff)+1:08x}'
         if sp.run([PEER,'--verify',wrong],cwd=path,stdout=sp.PIPE,timeout=5).returncode!=1:
             raise SystemExit('Stale response accepted')
+        print('PASS bidirectional batch frames, manifest and per-file digests')
         print('PASS rejected stale round (SCP synthetic only)')
 
 

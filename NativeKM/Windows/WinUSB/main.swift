@@ -123,7 +123,7 @@ do {
         try MainActor.assumeIsolated {try residentLoop()}
         exit(0)
     }
-    if args.count == 2, args[1] == "--offline" { try simulations(); try switchTests(); try clipTests(); try fileTests();try LoginItem.test();try FinderService.test()
+    if args.count == 2, args[1] == "--offline" { try simulations(); try switchTests(); try clipTests(); try fileTests();try MainActor.assumeIsolated {try TreeFixture.test()};try LoginItem.test();try FinderService.test()
         guard NSStringFromSelector(#selector(FolderBrowser.sendToWindows(_:userData:error:))) == FinderService.message+":userData:error:"
             else {throw TrialError.unexpectedInput}
         try residentTests();try reconnectTests(); exit(0) }
@@ -150,12 +150,15 @@ do {
     case "--generate":
         var out = Data()
         for i in sizes.indices { out.append(contentsOf:try fixture(seed,i,reply:false)) }
+        out.append(try TreeFixture.vector(seed,false))
         try out.write(to:URL(fileURLWithPath:"mac.bin"),options:.withoutOverwriting)
     case "--verify":
         let bytes = try Data(contentsOf:URL(fileURLWithPath:"win.bin"))
         let n = Fragment.frameSize
-        guard bytes.count == n*sizes.count else { throw TrialError.shortTransfer }
+        let batch=try TreeFixture.vector(seed,true)
+        guard bytes.count == n*sizes.count+batch.count,bytes.suffix(batch.count)==batch else { throw TrialError.shortTransfer }
         for i in sizes.indices { try verify(Array(bytes[i*n..<(i+1)*n]),seed,i) }
+        try MainActor.assumeIsolated {try TreeFixture.receiveVector(Data(bytes.suffix(batch.count)),seed)}
         print("PASS mac synthetic frames=3")
     case "--file-resync": try fileResync(seed)
     case "--file-stress","--file-backstress","--file-test","--file-back","--file-backlarge","--file-large","--file-drop","--file-backdrop","--file-to-win","--file-to-mac":

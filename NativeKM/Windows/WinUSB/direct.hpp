@@ -55,25 +55,25 @@ struct PasteFolder {
         if(!addFile)return volume?Access::child:Access::denied;
         return addDirectory?Access::ready:Access::denied;
     }
+    bool permits(DWORD rights)const{
+        Handle h(CreateFileW(path.c_str(),rights|FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,
+            nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr));
+        if(h.h==INVALID_HANDLE_VALUE){
+            auto err=GetLastError();
+            if(err==ERROR_ACCESS_DENIED)return false;
+            throw Failure{"pasteAccess",err};
+        }
+        BY_HANDLE_FILE_INFORMATION a{},b{};
+        require(GetFileInformationByHandle(pins.back()->h,&a) && GetFileInformationByHandle(h.h,&b) &&
+            a.dwVolumeSerialNumber==b.dwVolumeSerialNumber && a.nFileIndexHigh==b.nFileIndexHigh &&
+            a.nFileIndexLow==b.nFileIndexLow,"pasteAccessIdentity");
+        return true;
+    }
     Access preflight(const w5::Offer &offer)const{
         check();
         const auto name=target(offer);
         if(GetFileAttributesW(name.c_str())!=INVALID_FILE_ATTRIBUTES)return Access::collision;
         if(GetLastError()!=ERROR_FILE_NOT_FOUND)return Access::denied;
-        auto permits=[&](DWORD rights){
-            Handle h(CreateFileW(path.c_str(),rights|FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,
-                nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr));
-            if(h.h==INVALID_HANDLE_VALUE){
-                auto err=GetLastError();
-                if(err==ERROR_ACCESS_DENIED)return false;
-                throw Failure{"pasteAccess",err};
-            }
-            BY_HANDLE_FILE_INFORMATION a{},b{};
-            require(GetFileInformationByHandle(pins.back()->h,&a) && GetFileInformationByHandle(h.h,&b) &&
-                a.dwVolumeSerialNumber==b.dwVolumeSerialNumber && a.nFileIndexHigh==b.nFileIndexHigh &&
-                a.nFileIndexLow==b.nFileIndexLow,"pasteAccessIdentity");
-            return true;
-        };
         const bool add=permits(FILE_ADD_FILE);
         return decide(root,add,add && permits(FILE_ADD_SUBDIRECTORY));
     }
@@ -133,7 +133,7 @@ struct ExplorerPaste {
     void dismiss(){
         if(ticket){childQuestion=0;ticket=0;}
     }
-    bool shellMove=false;
+    bool shellMove=false,overwrite=false;
     enum class Choice {wait,accept,proceed,cancel};
     Choice choice(uint64_t answer,ULONGLONG now,HWND focus)const{
         if(!ticket || now>=until || answer==~ticket || !destination || focus!=destination)return Choice::cancel;
@@ -169,7 +169,7 @@ struct ExplorerPaste {
                 childQuestion=ticket;
                 return false;
             }
-            if(access==Access::collision){reset();progressValue=104;++progressGeneration;return false;}
+            if(access==Access::collision){checkDestination();overwrite=true;return true;}
             require(access==Access::ready,"pasteDenied");
             checkDestination();
             return true;
@@ -282,7 +282,7 @@ struct ExplorerPaste {
         return result;
     }
     void reset(){
-        dismiss();shellMove=false;original.reset();folder.reset();destination=nullptr;
+        dismiss();shellMove=false;overwrite=false;original.reset();folder.reset();destination=nullptr;
         if(registered)UnregisterHotKey(nullptr,0x4b37);
         registered=false;
         MSG m{};
@@ -346,6 +346,7 @@ struct ExplorerPaste {
 
 #include "paste_menu.hpp"
 #include "folders.hpp"
+#include "tree_receive.hpp"
 #include "shell_clipboard.hpp"
 
 // Exercise the actual rename path without a desktop, clipboard, USB or live application.
@@ -533,6 +534,7 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
     state=2;
     std::optional<w5::Deferred> source;
     std::optional<w5::Offer> pending;
+    std::optional<w5::Tree> batch;
     const w5::Offer fixture{"Direct+Test.bin",16*1048576+17};
     uint8_t previous=0;
     unsigned files=0,clips=0;
@@ -555,7 +557,7 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
         expected[13]=share?1:0;
         require(route<=2 && b==expected && (seq!=1 || route==0) && (!share || edge) &&
             (!action || browsing || (share && route==1 && action<=3) ||
-             (!edge && route==0 && action==4 && pending)),"directRequest");
+             (!edge && route==0 && pending && (action==4 || (!test && action==8 && !batch && source && !source->tree)))),"directRequest");
         if(progress)progress->accept(seq);
         if(!split || route==2)board.check();
         else if(lockedBefore || controlLocked(control.deadline,"desktopAfterRead"))
@@ -565,7 +567,7 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
         if(edge){
             if(!test && !route && pending && paste.registered)pasteStatus=PasteStatus::noGesture;
             menu.reset();ole.reset();published=false;
-            pending.reset();source.reset();paste.reset();
+            pending.reset();batch.reset();source.reset();paste.reset();
             if(test && (seq==3 || seq==5))
                 require(board.publish(clip::example(true,seq==5),board.seen,true),"synthetic");
             auto rev=board.revision();
@@ -574,8 +576,8 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
                 else if(rev!=board.seen){
                     try{
                         if(!test && IsClipboardFormatAvailable(CF_HDROP)){
-                            source=w5::inspectCopy(board);
-                            source->deferRead();
+                            source=w5::inspectCopy(board,true);
+                            if(!source->tree)source->deferRead();
                             answer=3;
                         }else{
                             item=board.read(rev,test);
@@ -598,16 +600,17 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
                 const auto rev=board.revision();
                 if(rev!=board.seen){
                     if(tx)tx->trace->reject(shellfile::Refusal::changed);
-                    menu.reset();ole.reset();pending.reset();paste.reset();pasteStatus=PasteStatus::changed;
+                    menu.reset();ole.reset();pending.reset();batch.reset();paste.reset();pasteStatus=PasteStatus::changed;
                 }else if(tx && tx->claim(rev)){
                     tx->trace->step=shellfile::Step::receiving;
                     menu.reset();paste.reset();pasteStatus=PasteStatus::shellPending;
                     answer=6;
                 }else if(test ? seq==8 : ((paste.ticket || paste.requested() || menu.requested(paste,rev)) &&
-                        paste.prepare(board,*pending))){
+                        (batch || paste.prepare(board,*pending)))){
                     if(!tx || tx->phase==Phase::cancelled || tx->hotkey()){
                         if(tx)tx->trace->step=shellfile::Step::hotkey;
                         menu.reset();answer=(!test && paste.shellMove)?7:4;
+                        if(!test && paste.overwrite){batch=w5::Tree::single(*pending);answer=8;}
                     }
                 }
             }
@@ -626,7 +629,12 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
         const bool native=answer==6;
         auto transfer=native?ole.current():nullptr;
         bool shellMove=answer==7;
-        auto kind=(native || shellMove)?uint8_t(4):std::max(action,answer);
+        if(action==8){
+            source->reopen();
+            source->tree=std::make_unique<w5::TreeSource>(source->offer,source->path,std::move(source->file),source->identity);
+            batch=source->tree->tree;
+        }
+        auto kind=(native || shellMove || action==8 || answer==8)?uint8_t(4):std::max(action,answer);
         if(!test && preference::safeBoundary(preference::returnRequested(),route,kind,
                 pending.has_value() || source.has_value()))return;
         if(!kind)continue;
@@ -649,16 +657,25 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
             board.check();
             if(!allowFolders){folders.reset();stage.reset();reply={1};}
             c.send(5,folderFrame(reply,key,true));
-            if(!stage){beat();control.deadline=c.deadline;continue;}
+            if(!stage && reply!=Bytes{8}){beat();control.deadline=c.deadline;continue;}
+            if(reply==Bytes{8}){
+                require(folders.batch.has_value(),"treeOffer");
+                batch=std::move(folders.batch);
+            }
             shellMove=reply==Bytes{7};
             pending=selected;kind=4;
         }
         if(kind==3){
             if(send){
                 pending=test?fixture:source->offer;
-                c.send(5,pending->body());
+                if(!test && source->tree)batch=source->tree->tree;
+                c.send(5,batch?batch->body:pending->body());
             }else{
-                pending=w5::Offer::decode(c.read(5));
+                auto metadata=c.read(5);
+                if(!test && w5::Tree::tagged(metadata)){
+                    batch=w5::Tree::decode(metadata);
+                    pending=batch->marker();
+                }else pending=w5::Offer::decode(metadata);
                 require(!test || pending->body()==fixture.body(),"offerFixture");
                 if(!test){
                     board.check();
@@ -669,11 +686,29 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
                     if(pasteMenu::installed()){
                         std::atomic_store(&lastShellTrace,std::shared_ptr<shellfile::Trace>{});
                         menu.start();
-                    }else ole.offer(*pending,board.seen);
+                    }else if(!batch)ole.offer(*pending,board.seen);
                 }
             }
             beat();
             puts("W7 offer only");fflush(stdout);
+        }else if(batch && kind==4){
+            require(!native && !shellMove && pending && !test,"treeMode");
+            auto guard=[&](){
+                board.check();
+                require(!quitting && !vendorActive() && board.revision()==revision &&
+                        (!browsing || allowFolders) && GetTickCount64()<c.deadline,"treeChanged");
+            };
+            auto destination=[&](){
+                if(browsing)folders.folder->check();
+                else paste.checkCommit(board);
+            };
+            if(send)require(source && source->tree && source->revision==revision,"treeSource");
+            guard();c.beat();beginTransfer(send);
+            const bool done=transferTree(*batch,c,send?source->tree.get():nullptr,
+                send?nullptr:browsing?folders.folder.get():paste.folder.get(),guard,destination);
+            progressValue=done?(send?102:-102):108;
+            pasteStatus=done?PasteStatus::sent:PasteStatus::idle;
+            menu.reset();ole.reset();paste.reset();folders.reset();pending.reset();batch.reset();source.reset();
         }else{
             w5::Offer offer{};
             if(kind==4){
