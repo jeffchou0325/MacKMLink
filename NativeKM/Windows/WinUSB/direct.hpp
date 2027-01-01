@@ -4,11 +4,18 @@ struct PasteFolder {
     std::wstring path;
     std::vector<std::unique_ptr<Handle>> pins;
     const bool root;
-    void validate()const{
-        if(root)require(w5::fixedRoot(path),"driveRoot");
-        else w5::local(path);
+    static void validatePath(const std::wstring &value){
+        if(value.size()==3){
+            wchar_t volume[MAX_PATH]{};
+            require(w5::fixedRoot(value) &&
+                    GetVolumeNameForVolumeMountPointW(value.c_str(),volume,MAX_PATH),"driveRoot");
+        }else{
+            require(value.find(L'\0')==value.npos,"pasteNul");
+            w5::local(value);
+        }
     }
-    explicit PasteFolder(const std::wstring &folder,bool drive=false):path(folder),root(drive){
+    void validate()const{validatePath(path);}
+    explicit PasteFolder(const std::wstring &folder):path(folder),root(folder.size()==3){
         validate();
         for(size_t pos=3;pos<path.size() || root;){
             auto end=path.find(L'\\',pos);
@@ -40,6 +47,45 @@ struct PasteFolder {
         require(w5::safe(offer.name) && offer.count(),"pasteName");
         auto result=path+(root?L"":L"\\")+w5::wideName(offer.name);
         require(result.size()<MAX_PATH,"pasteLength");
+        return result;
+    }
+    // The private staging directory and the final file need different rights.
+    enum class Access {ready,child,denied,collision};
+    static Access decide(bool volume,bool addFile,bool addDirectory){
+        if(!addFile)return volume?Access::child:Access::denied;
+        return addDirectory?Access::ready:Access::denied;
+    }
+    Access preflight(const w5::Offer &offer)const{
+        check();
+        const auto name=target(offer);
+        if(GetFileAttributesW(name.c_str())!=INVALID_FILE_ATTRIBUTES)return Access::collision;
+        if(GetLastError()!=ERROR_FILE_NOT_FOUND)return Access::denied;
+        auto permits=[&](DWORD rights){
+            Handle h(CreateFileW(path.c_str(),rights|FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr));
+            if(h.h==INVALID_HANDLE_VALUE){
+                auto err=GetLastError();
+                if(err==ERROR_ACCESS_DENIED)return false;
+                throw Failure{"pasteAccess",err};
+            }
+            BY_HANDLE_FILE_INFORMATION a{},b{};
+            require(GetFileInformationByHandle(pins.back()->h,&a) && GetFileInformationByHandle(h.h,&b) &&
+                a.dwVolumeSerialNumber==b.dwVolumeSerialNumber && a.nFileIndexHigh==b.nFileIndexHigh &&
+                a.nFileIndexLow==b.nFileIndexLow,"pasteAccessIdentity");
+            return true;
+        };
+        const bool add=permits(FILE_ADD_FILE);
+        return decide(root,add,add && permits(FILE_ADD_SUBDIRECTORY));
+    }
+    std::unique_ptr<PasteFolder> childFolder()const{
+        check();
+        auto child=path+(root?L"":L"\\")+L"NativeKM";
+        if(!CreateDirectoryW(child.c_str(),nullptr)){
+            auto err=GetLastError();
+            if(err!=ERROR_ALREADY_EXISTS)throw Failure{"pasteChild",err};
+        }
+        auto result=std::make_unique<PasteFolder>(child);
+        check();
         return result;
     }
     // Same-volume rename of the open, verified file. Never request replacement.
@@ -75,13 +121,68 @@ struct PasteFolder {
 };
 
 #include "shell_progress.hpp"
+#include "shell_move.hpp"
 
 // Included inside km::w6. Only activate paste for an offered file and a
 // foreground local Explorer folder. No global hook or background input.
 struct ExplorerPaste {
     bool registered=false;
     HWND destination=nullptr;
-    std::unique_ptr<PasteFolder> folder;
+    std::unique_ptr<PasteFolder> folder,original;
+    uint64_t ticket=0,until=0;
+    void dismiss(){
+        if(ticket){childQuestion=0;ticket=0;}
+    }
+    bool shellMove=false;
+    enum class Choice {wait,accept,proceed,cancel};
+    Choice choice(uint64_t answer,ULONGLONG now,HWND focus)const{
+        if(!ticket || now>=until || answer==~ticket || !destination || focus!=destination)return Choice::cancel;
+        if(answer==(ticket|128))return Choice::proceed;
+        return answer==ticket?Choice::accept:Choice::wait;
+    }
+    bool prepare(clip::Board &board,const w5::Offer &offer){
+        using Access=PasteFolder::Access;
+        try{
+            board.check();
+            require(!quitting && !vendorActive() && board.revision()==board.seen,"pasteRevision");
+            if(ticket){
+                const auto decision=choice(childAnswer.load(),GetTickCount64(),front());
+                if(decision==Choice::cancel){reset();return false;}
+                if(decision==Choice::wait)return false;
+                dismiss();
+                require(folder && folder->root && path(destination)==folder->path &&
+                        folder->preflight(offer)==Access::child,"pasteMoved");
+                board.check();
+                require(!quitting && board.revision()==board.seen && !vendorActive(),"pasteChanged");
+                if(decision==Choice::proceed){
+                    require(!shellMoveJob::busy(),"shellBusy");
+                    shellMove=true;
+                    return true;
+                }
+                original=std::move(folder);
+                folder=original->childFolder();
+            }
+            auto access=folder->preflight(offer);
+            if(access==Access::child){
+                ticket=(++childSerial<<8)|uint64_t(folder->path[0]);
+                until=GetTickCount64()+30000;
+                childQuestion=ticket;
+                return false;
+            }
+            if(access==Access::collision){reset();progressValue=104;++progressGeneration;return false;}
+            require(access==Access::ready,"pasteDenied");
+            checkDestination();
+            return true;
+        }catch(const Failure &failure){
+            if(!strcmp(failure.where,"desktopChanged") || !strcmp(failure.where,"pasteRevision") ||
+               !strcmp(failure.where,"pasteChanged"))throw;
+            reset();progressValue=106;++progressGeneration;return false;
+        }
+    }
+    void checkDestination()const{
+        if(original)original->check();
+        require(folder && path(destination)==(original?original:folder)->path,"pasteMoved");
+    }
     static bool logon(HANDLE process,LUID &id){
         HANDLE raw=nullptr;
         if(!OpenProcessToken(process,TOKEN_QUERY,&raw))return false;
@@ -148,7 +249,7 @@ struct ExplorerPaste {
         struct Apartment {~Apartment(){CoUninitialize();}} apartment;
         if(w5::desktopFront(w)){
             auto desktop=known(FOLDERID_Desktop);
-            w5::local(desktop);
+            PasteFolder::validatePath(desktop);
             require(w5::desktopFront(w),"desktopMoved");
             return desktop;
         }
@@ -176,12 +277,12 @@ struct ExplorerPaste {
                 SUCCEEDED(self->get_Path(&value)) && value,"pasteFolder");
             result.assign(value,SysStringLen(value));SysFreeString(value);
         }
-        w5::local(result);
+        PasteFolder::validatePath(result);
         require(front(nullptr,nullptr,progress,false)==w,"pasteFocus");
         return result;
     }
     void reset(){
-        folder.reset();destination=nullptr;
+        dismiss();shellMove=false;original.reset();folder.reset();destination=nullptr;
         if(registered)UnregisterHotKey(nullptr,0x4b37);
         registered=false;
         MSG m{};
@@ -217,14 +318,18 @@ struct ExplorerPaste {
         destination=w;folder=std::make_unique<PasteFolder>(path(w));
         return true;
     }
-    void commit(clip::Board &board,w5::Stage &stage,const w5::Offer &offer){
-        require(folder && path(destination)==folder->path,"pasteMoved");
+    void checkCommit(clip::Board &board){
+        checkDestination();
         for(int i=0;i<160 && ((GetAsyncKeyState(VK_CONTROL)|GetAsyncKeyState('V'))&0x8000);++i)Sleep(5);
         for(int key:{VK_SHIFT,VK_MENU,VK_LWIN,VK_RWIN,VK_CONTROL,int('V')})
             require(!(GetAsyncKeyState(key)&0x8000),"pasteHeld");
         board.check();
-        require(path(destination)==folder->path && board.revision()==board.seen && !quitting &&
+        checkDestination();
+        require(board.revision()==board.seen && !quitting &&
                 !vendorActive(),"pasteChanged");
+    }
+    void commit(clip::Board &board,w5::Stage &stage,const w5::Offer &offer){
+        checkCommit(board);
         auto finalName=folder->install(stage,offer);
         reset();
         pasteStatus=PasteStatus::sent;
@@ -249,6 +354,59 @@ inline void pasteTests(){
     PasteFolder folder(sandbox.root);
     const Bytes data{1,7,42,99};
     w5::Offer offer{"Paste+1.bin",data.size()};
+    // Read-only pin of the local test volume. Never create a file in its root.
+    const auto drivePath=sandbox.root.substr(0,3);
+    bool localRejected=false;
+    try{w5::local(drivePath);}catch(const Failure &){localRejected=true;}
+    require(localRejected,"genericRootStillDenied");
+    PasteFolder drive(drivePath);
+    require(drive.root && drive.pins.size()==1 && drive.target(offer)==drivePath+L"Paste+1.bin" &&
+            !folder.root,"fixedRootPath");
+    for(auto suffix:{L"..",L".",L"\\",L"bad:ads",L"trailing."}){
+        bool denied=false;
+        try{PasteFolder::validatePath(drivePath+suffix);}catch(const Failure &){denied=true;}
+        require(denied,"rootEscape");
+    }
+    puts("PASS fixed volume root pin, single separator and path refusals");
+    using Access=PasteFolder::Access;
+    require(PasteFolder::decide(true,false,true)==Access::child &&
+            PasteFolder::decide(false,false,true)==Access::denied &&
+            PasteFolder::decide(true,true,false)==Access::denied &&
+            PasteFolder::decide(true,true,true)==Access::ready,"writeRights");
+    require(folder.preflight(offer)==Access::ready,"sandboxWrite");
+    const auto childPath=sandbox.root+L"\\NativeKM";
+    {
+        auto child=folder.childFolder();
+        auto again=folder.childFolder();
+        require(child->path==childPath && again->preflight(offer)==Access::ready,"childReuse");
+        w5::Stage staged(childPath);
+        staged.append(data);
+        auto finalPath=child->install(staged,offer);
+        require(again->preflight(offer)==Access::collision && DeleteFileW(finalPath.c_str()),"childCollision");
+    }
+    require(RemoveDirectoryW(childPath.c_str()),"childCleanup");
+    {
+        Handle occupied(CreateFileW(childPath.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_FLAG_DELETE_ON_CLOSE,nullptr));
+        require(occupied.h!=INVALID_HANDLE_VALUE,"childOccupied");
+        bool refused=false;
+        try{folder.childFolder();}catch(const Failure &){refused=true;}
+        require(refused,"childNotFolder");
+    }
+    {
+        ExplorerPaste paste;
+        using Choice=ExplorerPaste::Choice;
+        const auto window=HWND(INT_PTR(42));
+        paste.destination=window;paste.ticket=123;paste.until=500;
+        require(paste.choice(122,499,window)==Choice::wait &&
+                paste.choice(123,499,window)==Choice::accept &&
+                paste.choice(123|128,499,window)==Choice::proceed &&
+                paste.choice(123,500,window)==Choice::cancel &&
+                paste.choice(~uint64_t(123),499,window)==Choice::cancel &&
+                paste.choice(123,499,nullptr)==Choice::cancel,"childChoice");
+        paste.reset();
+        require(!paste.ticket && paste.choice(123,499,window)==Choice::cancel,"childCancelled");
+    }
+    puts("PASS write preflight, fallback, reuse, collision and non-directory");
     auto target=folder.target(offer);
     struct Cleanup {std::wstring path; ~Cleanup(){DeleteFileW(path.c_str());}} cleanup{target};
     std::wstring staging;
@@ -298,10 +456,74 @@ inline void pasteTests(){
 
 // Unwind the clipboard/OLE, pending file, folder and paste handlers first.
 struct LockEdge {uint32_t seq; ULONGLONG received,deadline;};
-inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &next,bool aligned=false){
+// A single validated sample decides whether this control boundary can
+// touch the clipboard. Never retry a session mismatch or grant on unknown.
+template<class Sample,class Pause>
+bool lockBoundary(Sample sample,Pause pause,const char *where){
+    using D=w3::Desktop;
+    using I=w3::SampleIssue;
+    for(unsigned attempt=0;;++attempt){
+        I issue=I::none;
+        const auto current=sample(issue);
+        if(current==D::locked)return true;
+        if(current==D::unlocked && !attempt)return false;
+        if(attempt>=4 || (issue!=I::query && issue!=I::flags)){
+            printf("W6 windows desktop site=%s issue=%u attempt=%u\n",where,unsigned(issue),attempt);
+            throw Failure{where,0};
+        }
+        pause();
+    }
+}
+inline bool controlLocked(ULONGLONG deadline,const char *where){
+    auto check=[&]{require(!quitting && GetTickCount64()<deadline,"desktopDeadline");};
+    auto locked=lockBoundary([&](w3::SampleIssue &issue){
+        check();
+        return w3::consoleState(true,&issue);
+    },[]{Sleep(25);},where);
+    check();
+    return locked;
+}
+inline void boundaryTests(){
+    using D=w3::Desktop;
+    using I=w3::SampleIssue;
+    unsigned reads=0,pauses=0;
+    bool transient=true;
+    auto sample=[&](I &issue){
+        ++reads;
+        if(reads==1)return D::unlocked;
+        if(transient && reads==2){issue=I::query;return D::unavailable;}
+        return D::locked;
+    };
+    auto pause=[&]{++pauses;};
+    require(!lockBoundary(sample,pause,"before") && reads==1,"singleSample");
+    require(lockBoundary(sample,pause,"after") && reads==3 && pauses==1,"transientLock");
+    for(auto cause:{I::query,I::flags,I::session,I::inactive,I::format}){
+        pauses=0;
+        bool refused=false;
+        try{lockBoundary([&](I &issue){issue=cause;return D::unavailable;},pause,"unknown");}
+        catch(const Failure &){refused=true;}
+        require(refused && pauses==((cause==I::query || cause==I::flags)?4u:0u),"unsafeDesktop");
+    }
+    reads=0;transient=false;
+    require(!lockBoundary(sample,pause,"before") &&
+            lockBoundary(sample,pause,"locked") && reads==2,"lockBetweenFrames");
+    reads=0;
+    bool refused=false;
+    try{
+        lockBoundary([&](I &issue){
+            if(++reads==1){issue=I::flags;return D::unavailable;}
+            return D::unlocked;
+        },pause,"ambiguous");
+    }catch(const Failure &){refused=true;}
+    require(refused,"unknownMustNotAuthorize");
+    puts("PASS lock boundary single sample, transient query, session and unknown refusal");
+}
+
+inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &next,bool aligned=false,clip::PulseProgress *progress=nullptr){
     clip::Board board(test);
     w5::Channel control{link,id,9};
     if(!aligned){control.control(1);control.control(2);}
+    shellMoveJob::SessionGuard shellSession;
     ExplorerPaste paste;
     pasteMenu::Receiver menu;
     ShellClipboard ole;
@@ -315,9 +537,10 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
     uint8_t previous=0;
     unsigned files=0,clips=0;
     for(uint32_t seq=1;seq<UINT32_MAX;seq++){
-        if(aligned && w3::consoleState(true)==w3::Desktop::locked){
-            // Only consume the next validated control request to signal the lock.
-        }else{board.check();board.pump();}
+        const bool split=aligned && !test;
+        const bool lockedBefore=split && controlLocked(control.deadline,"desktopBeforeRead");
+        if(!split)board.check();
+        if(!lockedBefore)board.pump();
         require(!quitting,"residentExit");
         Bytes b(63);
         link.transfer(0x8b,b,control.deadline);
@@ -333,9 +556,10 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
         require(route<=2 && b==expected && (seq!=1 || route==0) && (!share || edge) &&
             (!action || browsing || (share && route==1 && action<=3) ||
              (!edge && route==0 && action==4 && pending)),"directRequest");
-        if(aligned && !test && route!=2 && w3::consoleState(true)==w3::Desktop::locked)
+        if(progress)progress->accept(seq);
+        if(!split || route==2)board.check();
+        else if(lockedBefore || controlLocked(control.deadline,"desktopAfterRead"))
             throw LockEdge{seq,received,control.deadline};
-        board.check();
         if(edge || !allowFolders || GetTickCount64()>=folders.expires)folders.reset();
         std::optional<clip::Item> item;
         if(edge){
@@ -379,27 +603,30 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
                     tx->trace->step=shellfile::Step::receiving;
                     menu.reset();paste.reset();pasteStatus=PasteStatus::shellPending;
                     answer=6;
-                }else if(test ? seq==8 : (paste.requested() || menu.requested(paste,rev))){
+                }else if(test ? seq==8 : ((paste.ticket || paste.requested() || menu.requested(paste,rev)) &&
+                        paste.prepare(board,*pending))){
                     if(!tx || tx->phase==Phase::cancelled || tx->hotkey()){
                         if(tx)tx->trace->step=shellfile::Step::hotkey;
-                        menu.reset();answer=4;
+                        menu.reset();answer=(!test && paste.shellMove)?7:4;
                     }
                 }
             }
         }
-        if(aligned && !test && route!=2 && w3::consoleState(true)==w3::Desktop::locked)
+        if(!split || route==2)board.check();
+        else if(lockedBefore || controlLocked(control.deadline,"desktopBeforeReply"))
             throw LockEdge{seq,received,control.deadline};
-        board.check();
         b=packet(id,seq,0xe9,route,answer,true);
         link.transfer(10,b,control.deadline);
         require(link.completion()<control.deadline,"lateDirect");
+        if(progress)progress->complete(seq);
         control.deadline=received+10000;
         if(route==2)break;
         if(previous!=route){printf("W6 windows route=%u seq=%u\n",unsigned(route),seq);fflush(stdout);}
         previous=route;
         const bool native=answer==6;
         auto transfer=native?ole.current():nullptr;
-        auto kind=native?uint8_t(4):std::max(action,answer);
+        bool shellMove=answer==7;
+        auto kind=(native || shellMove)?uint8_t(4):std::max(action,answer);
         if(!test && preference::safeBoundary(preference::returnRequested(),route,kind,
                 pending.has_value() || source.has_value()))return;
         if(!kind)continue;
@@ -423,6 +650,7 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
             if(!allowFolders){folders.reset();stage.reset();reply={1};}
             c.send(5,folderFrame(reply,key,true));
             if(!stage){beat();control.deadline=c.deadline;continue;}
+            shellMove=reply==Bytes{7};
             pending=selected;kind=4;
         }
         if(kind==3){
@@ -468,7 +696,7 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
             beat();
             if(!send && kind==4 && !browsing){
                 require(test || native || paste.folder!=nullptr,"pasteTarget");
-                stage=(test || native)?std::make_unique<w5::Stage>():std::make_unique<w5::Stage>(paste.folder->path);
+                stage=(test || native)?std::make_unique<w5::Stage>():std::make_unique<w5::Stage>(paste.folder->path,paste.folder->root);
             }
             Bytes incoming;
             w5::Hash hash;
@@ -503,7 +731,7 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
             }
             beat();
             auto proof=offer.body(),digest=hash.finish();
-            proof.insert(proof.begin(),native?uint8_t(6):kind);
+            proof.insert(proof.begin(),shellMove?uint8_t(7):native?uint8_t(6):kind);
             proof.insert(proof.end(),digest.begin(),digest.end());
             if(send){
                 c.send(6+count,proof);
@@ -517,6 +745,19 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
                         require(transfer && !quitting && !vendorActive() && board.revision()==revision &&
                                 transfer->offer.body()==offer.body(),"shellChanged");
                         transfer->verify(std::move(stage),revision);
+                        pasteStatus=PasteStatus::shellVerified;
+                    }else if(shellMove){
+                        board.check();
+                        require(!quitting && !vendorActive() && board.revision()==revision,"shellChanged");
+                        if(browsing){
+                            require(allowFolders && folders.folder,"folderChanged");
+                            shellSession.submit(std::move(folders.folder),std::move(stage),offer,digest,true,revision);
+                            folders.reset();
+                        }else{
+                            paste.checkCommit(board);
+                            shellSession.submit(std::move(paste.folder),std::move(stage),offer,digest,false,revision);
+                            paste.reset();
+                        }
                         pasteStatus=PasteStatus::shellVerified;
                     }else if(browsing){
                         board.check();
@@ -537,7 +778,7 @@ inline void directLoop(Session &link,uint32_t id,bool test,clip::PendingHello &n
             }
             beat();
             if(kind==4){
-                if(!test)progressValue=native?-105:send?102:-102;
+                if(!test && !shellMove)progressValue=native?-105:send?102:-102;
                 if(!native)ole.reset();
                 ++files;pending.reset();source.reset();
             }

@@ -421,3 +421,43 @@ Finder 驗收每次收尾（含失敗）須先關閉本輪專用測試視窗並�
 - 正常控制回合偵測到鎖定時，兩端釋放資料相關物件和舊的輸入授權，改用 0xEB 控制框。首輪必須回到本機，之後使用者可重新按 F1。Mac 不啟用 Caps Lock 輸入法轉換。鍵鼠只經既有 HID 路徑，Windows 自行處理登入。無自動輸入或儲存登入資訊。
 - 鎖定期間只接受同工作階段的連續序號與完整鍵鼠路由框。禁用剪貼簿、檔案貼上、瀏覽及背景資料重試。解鎖後收回授權，重新握手，建立新剪貼簿基準。
 - 傳檔或資料探測進行中鎖定可能直接中止連線。此時需要本機解鎖，不會從鎖定狀態新建連線。驗收時先保留 Windows 本機鍵盤，勿向測試者提供登入資料。
+
+## 9.1.1 鎖定與傳檔（2027-01-01）
+
+- Windows 完整同步模式在讀取前、請求驗證後及回覆前各做一次桌面判斷。只在 WTS 查詢失敗或旗標不明時短暫重查，最多四次、每次等待 25 ms，不延長 10 秒期限。此時不授予操作或資料權限。若重查後確認鎖定，轉入同一工作階段的鍵鼠模式。工作階段不符、桌面非活動、格式異常或仍無法判定時中止。
+- 系統匣保留最近一次同步或鎖定中斷的固定原因。診斷輸出區分 hello、split、direct、locked。desktop 事件的 issue 值 0 至 5 分別代表狀態已明確、工作階段不符、查詢失敗、回覆格式異常、非活動、旗標不明。residentHello 仍拒收不符合協定的啟動框。
+- Ctrl+V、Windows 專用右鍵與 Finder 傳送共用固定磁碟根目錄的驗證。只接受能核對磁碟區的本機固定磁碟，保留權限、目錄身分及同名不覆寫檢查。離線測試僅唯讀開啟本機根目錄，寫入及碰撞測試使用專用暫存目錄。
+- 傳送內容前先用目前使用者的目錄控制代碼檢查 FILE_ADD_FILE 和 FILE_ADD_SUBDIRECTORY，並核對磁碟區、目錄身分與同名檔案。這是預檢，最終寫入仍須通過原有完整性、身分與不覆寫檢查。傳輸期間權限若改變，仍可能失敗。
+- 僅在本機固定磁碟根目錄拒絕新增檔案時提供「繼續」、「改存 NativeKM」及「取消」。使用者選擇「改存 NativeKM」後才建立或重用該磁碟的 NativeKM 子資料夾，重新驗證後才要求內容。子資料夾是重新解析點、離線位置、一般檔案、無寫入權限或已有同名目的檔時不傳送。改存不提升權限、不改 ACL。
+- Finder 服務收到回覆 5 時保留選檔，在原視窗提供三個選項及另選磁碟。改存使用命令 4 的第二位元組 1，限同一頁面期限內、相符的回覆序號及單檔資訊，Windows 不接收指定路徑。回覆 6 表示目的地不可寫。Ctrl+V 及 Windows 專用右鍵使用不搶焦點的 30 秒選擇視窗，確認時重新核對原 Explorer 視窗與目錄。取消或過期不會自動改存。等待時照常交換心跳，不延長通訊期限。
+
+### 單次使用 Windows Shell 寫入
+
+- 「繼續」只適用於本機固定磁碟根目錄。主程式不要求提升權限。使用者必須能在目的磁碟建立私人暫存資料夾。Finder 使用命令 4 的第二位元組 2，沿用改存的頁面、序號、授權及檔案資訊限制。收到資料後還須在 Windows 本機確認目的檔，Mac 不能直接要求 UAC。Windows 本機 Ctrl+V 或專用右鍵則在三選一視窗確認。系統是否另外要求授權取決於 Windows 政策。
+- 兩端須搭配新版。回覆及完整性證明類型 7 只代表收到並核對暫存資料。Mac 不宣告已寫入，最終結果請看 Windows。獨立 STA 在同一磁碟使用 IFileOperation::MoveItem，主程式不讀取帳密，不改 ACL，也不自動重試。沒有調整 USB 每框檢查或 10 秒期限。
+- 移交前重新核對來源身分、SHA-256、工作階段、桌面及目的地。既有同名檔或 PreMoveItem 時發現衝突即取消。Shell 使用 FOF_RENAMEONCOLLISION 避免覆寫。若在最後檢查之後才發生競爭，Shell 可能另取檔名，程式不會將異名檔認定為成功，也不自動刪除目的地檔案。系統接手後不保證能撤回已執行的動作。
+- 2027-01-01 離線回歸使用 Session 0 的專用暫存目錄，未開啟 FOFX_SHOWELEVATIONPROMPT。涵蓋同磁碟實際搬移、內容回讀、摘要不符、搬移前取消及同名競爭。後續 USB 驗收見下文。
+
+2027-01-01 首輪 USB 驗收使用 Windows 90AB914F65。Finder 取消及改存通過，兩次本人按 Windows「確定」均未見 UAC，根目錄沒有測試檔。當時只有「未確認寫入」，不能據此判斷 Windows 拒絕或 NativeKM 先停止。
+
+F39CA034BD 起在 Windows 系統匣顯示最近一筆進入「繼續」工作程序的結果，只保留記憶體中的固定標籤和狀態碼。pending 表示尚未完成；第一筆拒收不會被後續中止結果蓋掉。Pre 為是否進入 PreMoveItem，Post、Finish、Perform、Query 分別為 PostMoveItem、FinishOperations、PerformOperations 和 GetAnyOperationsAborted 的 HRESULT。Aborted 是查詢成功後的中止旗標。破折號表示未取得該值，不能解讀成 S_OK。NativeKM 的身分、摘要、剪貼簿、工作階段或目的地檢查拒收可能沒有 HRESULT。診斷不記錄檔名、路徑、帳密或檔案內容。
+
+2027-01-01 以 F39CA034BD 實測「繼續」後，第一筆 PostMoveItem 回報 0x80270002，最後一筆 PostMoveItem 及 PerformOperations 回報 0x80004004，Query 成功、Aborted=0。本人未見 UAC，目的檔不存在。舊 Pre=1 只表示進過 PreMoveItem，無法判斷次數。
+
+離線測試 replayElevation 在 Session 0 使用合成檔和實際 Shell 項目，直接呼叫 MoveSink，注入需要提升權限的結果。第二次 PreMoveItem 確實因 preDuplicate 回傳 E_ABORT。對照組略過第二次 Pre，直接注入中止碼，兩組舊欄位相同。這不能證明實機發生重試。另一組 IFileOperation 測試實際在隔離目錄搬移，未要求提升權限。
+
+系統匣 Callbacks 顯示 Pre/Post 次數、第一個回呼拒絕原因和第一個 Post 結果。Order 最多 16 字元，超長以 + 結尾。P 為 PreMoveItem，E、A、O 分別代表 PostMoveItem 回報需提升權限、中止或其他結果，D 為本機拒絕重複 Pre，X 為其他本機回呼拒絕。PEPDA 與 PEA 是兩種合成情境，其他順序須照實判讀。保留原有身分驗證及同名拒收。7AB4EB4326 實機記錄 Pre/Post 各兩次，順序 PEPDA，拒絕原因 preDuplicate，確認第二次搬移被舊版攔下。
+
+
+### 「繼續」的權限重試
+
+2027-01-01 以 8307D3AEBB 實測，使用者確認 UAC 後，Windows 回報 PEPEPDA。前兩次 PostMoveItem 均要求提升權限，原先只允許一次重試，第三次 PreMoveItem 被拒絕。D 槽根目錄沒有留下目的檔。
+
+新版只在使用者已確認的本機固定磁碟根目錄搬移中接受 Shell 的重試回呼。每次 PreMoveItem 通過後，必須由同一筆操作的 PostMoveItem 明確回覆 COPYENGINE_E_REQUIRES_ELEVATION，且來源、目的目錄與檔名相符、沒有輸出項目，才准許下一次 PreMoveItem。最多兩次重試，連同首次共三次。NativeKM 只呼叫一次 PerformOperations，不自動同意 UAC。
+
+每次進入搬移前都要重新核對 Shell 項目、原始檔名、固定開啟檔案的 SHA-256、來源檔案身分與大小、目錄身分、同名衝突、工作階段、解鎖狀態、剪貼簿及原廠程序。Finder 傳送還須維持瀏覽授權。未收到配對的權限回覆、取消、驗證失敗或超過上限都停止。最終仍須確認 Shell 成功且未中止、目的檔身分與實際路徑一致。PEPO 或 PEPEPO 只表示回呼順序，不能單憑順序認定寫入成功。
+
+離線 retryTests 在 Session 0 分別注入一筆或兩筆權限回覆，再由 Windows Shell 在專用暫存資料夾執行一般權限搬移並核對檔案身分及內容。兩組各 16 案。未授權的舊行為由 replayElevation 繼續驗證。
+
+
+2027-01-01 以 960FFAF5C5 實測，使用者確認 UAC 後回呼 PEPEPO，PerformOperations 成功，Aborted=0。D 槽根目錄的合成檔 8,388,637 bytes，SHA-256 相符，測後已清理。正式版 9.1.1 Windows 雜湊前綴 8518B8736C，與該測試版相較只更改 Windows 版本資源和 Mac Info.plist。正式版已核對版本、雙端連線與資料通道，未在正式版重做 UAC 寫入。

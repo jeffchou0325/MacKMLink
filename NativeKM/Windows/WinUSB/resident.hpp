@@ -7,6 +7,7 @@
 #include <thread>
 #include <future>
 #include <shellapi.h>
+#include <sherrors.h>
 #include <commctrl.h>
 #include <UIAutomation.h>
 #include <ktmw32.h>
@@ -27,6 +28,18 @@ inline bool validStart(const Bytes &b,uint8_t kind){
 // Local diagnostics only. Never include key material or remote data in tray labels.
 enum class LinkStep { idle, open, hello };
 inline std::atomic<LinkStep> lastFailure{LinkStep::idle};
+// Keep the latest live failure across handshake retries. Only fixed reason codes.
+inline std::atomic<const wchar_t*> lastDisconnect{nullptr};
+inline void noteDisconnect(const char *stage,const char *why){
+    const wchar_t *label=nullptr;
+    if(!strcmp(why,"desktopBeforeRead"))label=L"上次中斷：讀取前無法確認桌面";
+    else if(!strcmp(why,"desktopAfterRead"))label=L"上次中斷：讀取後無法確認桌面";
+    else if(!strcmp(why,"desktopBeforeReply"))label=L"上次中斷：回覆前無法確認桌面";
+    else if(!strcmp(why,"desktopChanged"))label=L"上次中斷：資料操作時桌面變更";
+    else if(!strcmp(stage,"locked"))label=L"上次中斷：鎖定控制";
+    else if(!strcmp(stage,"direct"))label=L"上次中斷：同步連線";
+    if(label)lastDisconnect=label;
+}
 inline const wchar_t *linkLabel(int connection,LinkStep issue){
     const wchar_t *labels[]={L"等待 USB 或 Mac",L"請先退出原廠 KMLink",L"已連線",L"單檔傳輸",L"等待本機桌面解鎖",L"鍵鼠連線中，正在驗證資料通道",L"僅鍵鼠可用，資料通道將自動重試",L"Windows 已鎖定，僅允許 F1 鍵鼠"};
     if(connection==0 && issue==LinkStep::open)return L"無法開啟 USB，請檢查裝置及 WinUSB 權限";
@@ -127,6 +140,49 @@ inline int encodeProgress(uint64_t done,uint64_t total,bool send){
     require(total && done<=total && total<=UINT64_MAX/100,"progressBounds");
     return (send?1:-1)*(1+int(done*100/total));
 }
+// Low byte identifies the drive. A click is valid for one paste only.
+inline std::atomic<uint64_t> childQuestion{0},childAnswer{0},childSerial{0};
+struct ChildPrompt {
+    HWND box=nullptr;
+    uint64_t shown=0;
+    static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM a,LPARAM b){
+        if(msg==WM_MOUSEACTIVATE)return MA_NOACTIVATE;
+        if(msg==WM_COMMAND && HIWORD(a)==BN_CLICKED && (LOWORD(a)==IDOK || LOWORD(a)==IDCONTINUE || LOWORD(a)==IDCANCEL)){
+            auto ticket=uint64_t(GetWindowLongPtrW(w,GWLP_USERDATA));
+            if(ticket && childQuestion==ticket && b && HWND(b)==GetDlgItem(w,LOWORD(a))){
+                childAnswer=LOWORD(a)==IDOK?ticket:LOWORD(a)==IDCONTINUE?(ticket|128):~ticket;
+                ShowWindow(w,SW_HIDE);
+            }
+            return 0;
+        }
+        return DefWindowProcW(w,msg,a,b);
+    }
+    ~ChildPrompt(){if(box)DestroyWindow(box);}
+    void tick(){
+        auto ticket=childQuestion.load();
+        if(ticket==shown)return;
+        if(box){DestroyWindow(box);box=nullptr;}
+        shown=ticket;
+        if(!ticket)return;
+        WNDCLASSW wc{};
+        wc.hInstance=GetModuleHandleW(nullptr);wc.lpfnWndProc=proc;
+        wc.lpszClassName=L"NativeKM.ChildPrompt";wc.hbrBackground=GetSysColorBrush(COLOR_BTNFACE);
+        if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return;
+        RECT r{};
+        if(!SystemParametersInfoW(SPI_GETWORKAREA,0,&r,0))return;
+        box=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TOOLWINDOW,wc.lpszClassName,L"NativeKM",
+            WS_POPUP|WS_BORDER,r.right-458,r.bottom-132,440,110,nullptr,nullptr,wc.hInstance,nullptr);
+        if(!box)return;
+        SetWindowLongPtrW(box,GWLP_USERDATA,LONG_PTR(ticket));
+        wchar_t text[96]{};
+        swprintf_s(text,L"%c:\\ 需要權限。繼續或改存 %c:\\NativeKM（若無則建立）？",int(ticket&255),int(ticket&255));
+        CreateWindowW(L"STATIC",text,WS_CHILD|WS_VISIBLE|SS_CENTER,6,12,426,42,box,nullptr,wc.hInstance,nullptr);
+        CreateWindowW(L"BUTTON",L"繼續",WS_CHILD|WS_VISIBLE,18,59,98,34,box,HMENU(INT_PTR(IDCONTINUE)),wc.hInstance,nullptr);
+        CreateWindowW(L"BUTTON",L"改存 NativeKM",WS_CHILD|WS_VISIBLE,126,59,166,34,box,HMENU(INT_PTR(IDOK)),wc.hInstance,nullptr);
+        CreateWindowW(L"BUTTON",L"取消",WS_CHILD|WS_VISIBLE,302,59,112,34,box,HMENU(INT_PTR(IDCANCEL)),wc.hInstance,nullptr);
+        ShowWindow(box,SW_SHOWNOACTIVATE);
+    }
+};
 struct ProgressView {
     HWND box=nullptr,label=nullptr,bar=nullptr;
     HFONT font=nullptr;
@@ -184,7 +240,11 @@ struct ProgressView {
         last=value;
         int step=std::abs(value)-1;
         wchar_t text[100]{};
-        if(step==104)wcscpy_s(text,L"暫存已驗證，請確認檔案總管結果");
+        if(step==108)wcscpy_s(text,L"Windows 未確認寫入，請檢查目的地");
+        else if(step==107)wcscpy_s(text,L"已取消，未寫入目的檔");
+        else if(step==106)wcscpy_s(text,L"暫存已驗證，等候 Windows 授權");
+        else if(step==105)wcscpy_s(text,L"此位置無法寫入，請另選資料夾");
+        else if(step==104)wcscpy_s(text,L"暫存已驗證，請確認檔案總管結果");
         else if(step==103)wcscpy_s(text,L"已有同名檔案，未覆寫");
         else if(step==102)wcscpy_s(text,L"NativeKM   傳輸已中止");
         else if(step==101)wcscpy_s(text,value<0?L"Mac → Windows   已寫入目的檔":L"Windows → Mac   傳輸已驗證");
@@ -338,12 +398,14 @@ inline void tests(){
 }
 
 }
+namespace shellMoveJob {inline void appendTrace(HMENU);}
 inline LRESULT CALLBACK trayProc(HWND w,UINT msg,WPARAM a,LPARAM b){
     if(msg==WM_APP+1 && (b==WM_RBUTTONUP || b==WM_LBUTTONUP)){
         auto menu=CreatePopupMenu();
         if(!menu)return 0;
         const auto connection=state.load();
         AppendMenuW(menu,MF_STRING|MF_DISABLED,0,linkLabel(connection,lastFailure.load()));
+        if(auto message=lastDisconnect.load())AppendMenuW(menu,MF_STRING|MF_DISABLED,0,message);
         const wchar_t *pasteLabels[]={L"",L"單檔：等待桌面或資料夾取得焦點",L"單檔：桌面已就緒，請按 Ctrl+V",
             L"單檔：資料夾已就緒，請按 Ctrl+V",L"單檔：Ctrl+V 註冊失敗",L"單檔：剪貼簿已變更，已取消",
             L"單檔：已收到 Ctrl+V",L"單檔：已驗證並寫入目的檔",L"單檔：切回前未收到 Ctrl+V",L"單檔：傳輸中斷",
@@ -352,6 +414,7 @@ inline LRESULT CALLBACK trayProc(HWND w,UINT msg,WPARAM a,LPARAM b){
         auto lastPaste=pasteStatus.load();
         if(lastPaste!=PasteStatus::idle)AppendMenuW(menu,MF_STRING|MF_DISABLED,0,pasteLabels[static_cast<unsigned>(lastPaste)]);
         appendShellTrace(menu);
+        shellMoveJob::appendTrace(menu);
         pasteMenu::appendStatus(menu);
         if(state==2)AppendMenuW(menu,MF_STRING|(allowFolders?MF_CHECKED:MF_UNCHECKED),
             4,L"允許 Mac 瀏覽本機資料夾及傳入檔案（本次連線）");
@@ -404,10 +467,11 @@ inline void tray(){
     }
     MSG msg{};
     ProgressView display;
+    ChildPrompt prompt;
     preference::Notice notice;
     ULONGLONG pollAt=0;
     while(!quitting){
-        display.tick();
+        display.tick();prompt.tick();
         if(!notice.shown && state==1 && GetTickCount64()>=pollAt){
             pollAt=GetTickCount64()+1500;
             if(notice.due(true,w3::consoleReady())){
@@ -779,8 +843,13 @@ inline void run(uint32_t testSeed=0,bool desktop=false,bool directTest=false,boo
                 require(!test,"splitMode");
                 link.guardBulk(splitDesktop);
                 try{
-                    if(splitStartup(link,id,pending))directLoop(link,id,false,pending,true);
+                    stage="split";
+                    if(splitStartup(link,id,pending)){
+                        stage="direct";
+                        directLoop(link,id,false,pending,true,&progress);
+                    }
                 }catch(const LockEdge &edge){
+                    stage="locked";
                     state=7;
                     lockedHID(link,id,edge,[]{return w3::consoleState(true);});
                 }
@@ -812,6 +881,7 @@ inline void run(uint32_t testSeed=0,bool desktop=false,bool directTest=false,boo
                 puts("W6 Windows timeout after 5 pulses, reopening");
                 continue;
             }
+            if(!test)noteDisconnect(stage,error.where);
             printf("W6 windows stopped stage=%s pulses=%u reason=%s error=%lu\n",stage,progress.received,error.where,error.code);
             fflush(stdout);
             if(test)throw;

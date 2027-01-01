@@ -15,6 +15,7 @@ struct FolderSession {
     std::unique_ptr<PasteFolder> folder;
     std::vector<std::wstring> rows;
     HANDLE cursor=INVALID_HANDLE_VALUE;
+    Bytes childOffer;
     uint32_t generation=0;
     ULONGLONG expires=0;
     void stopSearch(){
@@ -22,7 +23,7 @@ struct FolderSession {
         cursor=INVALID_HANDLE_VALUE;
     }
     void reset(){
-        stopSearch();folder.reset();rows.clear();generation=0;expires=0;
+        stopSearch();childOffer.clear();folder.reset();rows.clear();generation=0;expires=0;
     }
     ~FolderSession(){allowFolders=false;reset();}
     static bool safeLeaf(const std::wstring &s){
@@ -47,7 +48,7 @@ struct FolderSession {
     void open(const std::wstring &path){
         require(path.size()<MAX_PATH-2 && drive(path.substr(0,3)),"folderDrive");
         stopSearch();
-        folder=std::make_unique<PasteFolder>(path,path.size()==3);
+        folder=std::make_unique<PasteFolder>(path);
     }
     Bytes page(bool resume,uint32_t seq){
         rows.clear();
@@ -88,18 +89,22 @@ struct FolderSession {
         generation=seq;expires=GetTickCount64()+60000;
         return b;
     }
+    bool consent(bool root,const Bytes &body)const{
+        return root && !childOffer.empty() && body==childOffer;
+    }
     Bytes request(const Bytes &cmd,uint32_t seq,w5::Offer &offer,std::unique_ptr<w5::Stage> &stage){
         if(cmd==Bytes{5,0,0,0,0,0}){reset();return {1};}
         if(!allowFolders){reset();return {1};}
         try{
             require(cmd.size()>=6 && cmd[0]<=4 && (cmd[0]==4 || cmd.size()==6) &&
-                    (cmd[0]==1 || cmd[1]==0),"folderCommand");
+                    (cmd[0]==1 || cmd[1]==0 || (cmd[0]==4 && cmd[1]<=2)),"folderCommand");
             auto token=word(cmd.data()+2);
             if(cmd[0]==0){
                 require(!token,"folderStart");reset();
             }else{
                 require(token && token==generation && GetTickCount64()<expires,"folderExpired");
                 if(folder)folder->check();
+                if(cmd[0]!=4)childOffer.clear();
                 switch(cmd[0]){
                 case 1:{
                     require(cmd[1]<rows.size(),"folderIndex");
@@ -117,9 +122,27 @@ struct FolderSession {
                 case 4:{
                     require(folder!=nullptr && allowFolders,"folderTarget");
                     offer=w5::Offer::decode(Bytes(cmd.begin()+6,cmd.end()));
-                    auto target=folder->target(offer);
-                    if(GetFileAttributesW(target.c_str())!=INVALID_FILE_ATTRIBUTES){reset();return {3};}
-                    require(GetLastError()==ERROR_FILE_NOT_FOUND,"folderCollision");
+                    using Access=PasteFolder::Access;
+                    auto access=folder->preflight(offer);
+                    if(cmd[1]){
+                        require(access==Access::child && consent(folder->root,offer.body()) &&
+                                allowFolders && !quitting,"folderConsent");
+                        childOffer.clear();
+                        if(cmd[1]==2){
+                            require(!shellMoveJob::busy(),"shellBusy");
+                            stopSearch();rows.clear();generation=0;
+                            stage=std::make_unique<w5::Stage>(folder->path,true);
+                            return {7};
+                        }
+                        folder=folder->childFolder();
+                        access=folder->preflight(offer);
+                    }else if(access==Access::child){
+                        stopSearch();rows.clear();generation=seq;
+                        childOffer=offer.body();
+                        return {5};
+                    }
+                    if(access==Access::collision){reset();return {3};}
+                    if(access!=Access::ready){reset();return {6};}
                     stopSearch();rows.clear();generation=0;
                     stage=std::make_unique<w5::Stage>(folder->path,folder->root);
                     return {4};
@@ -166,6 +189,17 @@ inline void folderTests(){
     f.page(false,13);
     Bytes send{4,0,13,0,0,0};
     auto body=w5::Offer{"Send.bin",3}.body();send.insert(send.end(),body.begin(),body.end());
+    auto forged=send;forged[1]=1;
+    require(!f.consent(true,body) && f.request(forged,14,offer,stage)==Bytes{2} && !stage,"unsolicitedChild");
+    f.folder=std::make_unique<PasteFolder>(sandbox.root);
+    f.page(false,13);forged[1]=2;
+    require(f.request(forged,14,offer,stage)==Bytes{2} && !stage,"unsolicitedContinue");
+    f.childOffer=body;
+    require(f.consent(true,body) && !f.consent(false,body) && !f.consent(true,Bytes{1}),"childBinding");
+    f.reset();
+    require(!f.consent(true,body),"childReset");
+    f.folder=std::make_unique<PasteFolder>(sandbox.root);
+    f.page(false,13);
     require(f.request(send,14,offer,stage)==Bytes{4} && stage && offer.body()==body,"folderPrepare");
     stage->append({1,2,3});
     auto path=f.folder->install(*stage,offer);

@@ -12,20 +12,28 @@ inline Desktop classifyDesktop(DWORD id,DWORD reported,DWORD current,WTS_CONNECT
     if(flags==WTS_SESSIONSTATE_LOCK)return Desktop::locked;
     return Desktop::unavailable;
 }
-inline Desktop consoleState(bool own=false){
+enum class SampleIssue { none, session, query, format, inactive, flags };
+inline Desktop consoleState(bool own=false,SampleIssue *issue=nullptr){
+    if(issue)*issue=SampleIssue::session;
     const DWORD id=WTSGetActiveConsoleSessionId();
     DWORD sid=0;
     if(!id || id==0xffffffff || (own && (!ProcessIdToSessionId(GetCurrentProcessId(),&sid) || sid!=id)))
         return Desktop::unavailable;
+    if(issue)*issue=SampleIssue::query;
     LPWSTR buffer=nullptr;
     DWORD bytes=0;
     if(!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE,id,WTSSessionInfoEx,&buffer,&bytes))
         return Desktop::unavailable;
+    if(issue)*issue=SampleIssue::format;
     auto result=Desktop::unavailable;
     const auto *info=reinterpret_cast<const WTSINFOEXW*>(buffer);
     if(info && bytes>=sizeof(WTSINFOEXW) && info->Level==1){
         const auto &row=info->Data.WTSInfoExLevel1;
-        result=classifyDesktop(id,row.SessionId,WTSGetActiveConsoleSessionId(),row.SessionState,row.SessionFlags);
+        const auto current=WTSGetActiveConsoleSessionId();
+        result=classifyDesktop(id,row.SessionId,current,row.SessionState,row.SessionFlags);
+        if(issue)*issue=result!=Desktop::unavailable?SampleIssue::none:
+            (current!=id || row.SessionId!=id)?SampleIssue::session:
+            row.SessionState!=WTSActive?SampleIssue::inactive:SampleIssue::flags;
     }
     WTSFreeMemory(buffer);
     return result;

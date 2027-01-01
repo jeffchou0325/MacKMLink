@@ -1,10 +1,10 @@
 # MacKMLink
 
-透過 HAGIBIS USB 3.0 Data KM Link Hub 連接 Mac 與 Windows。[NativeKM 9.1.0](NativeKM/Windows/WinUSB/README.md) 提供 Mac 與 Windows 原生常駐程式，支援 F1 鍵鼠切換、圖文剪貼簿及雙向單檔傳輸。
+透過 HAGIBIS USB 3.0 Data KM Link Hub 連接 Mac 與 Windows。[NativeKM 9.1.1](NativeKM/Windows/WinUSB/README.md) 提供 Mac 與 Windows 原生常駐程式，支援 F1 鍵鼠切換、圖文剪貼簿及雙向單檔傳輸。
 
 ## 開啟 NativeKM
 
-兩端請使用同版。9.1.0 支援中文檔名，接上相容 USB 橋接器後會自動嘗試連線，不需要配對。**限可信任且獲准使用的設備**。程式不驗證對端身分，傳輸未加密。Windows 解鎖時，對端可操作鍵鼠及同步資料。已連線後鎖定 Windows，仍可用 F1 切入並手動解鎖，期間暫停資料同步。
+兩端請使用同版。9.1.1 支援中文檔名，接上相容 USB 橋接器後會自動嘗試連線，不需要配對。**限可信任且獲准使用的設備**。程式不驗證對端身分，傳輸未加密。Windows 解鎖時，對端可操作鍵鼠及同步資料。已連線後鎖定 Windows，仍可用 F1 切入並手動解鎖，期間暫停資料同步。
 
 | 平台 | clone 後直接開啟 | 單獨下載 |
 |---|---|---|

@@ -258,7 +258,7 @@ func releaseOutbound(route:UInt8,wantsWindows:Bool)->Bool {
 // Accept either only while the matching Mac offer is still live.
 func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:Bool)->Bool {
     answer==0 || (share && route==0 && answer<=3) ||
-        (!edge && !share && route==1 && pending && (answer==4 || answer==6))
+        (!edge && !share && route==1 && pending && (answer==4 || answer==6 || answer==7))
 }
 
 // 1/2 = text/DIB on F1, 3 = metadata only, 5 = folder browser.
@@ -412,7 +412,8 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
             if route==2 {return true}
             if seq==1 {try panel?.pump();print("W7 ready");fflush(stdout)}
             let nativePaste=answer==6
-            var kind=nativePaste ? UInt8(4):max(action,answer)
+            var shellMove=answer==7
+            var kind=(nativePaste || shellMove) ? UInt8(4):max(action,answer)
             if kind != 0 {
                 let send=route==1 || cmd != nil
                 let key=(UInt64(c.id)-1+UInt64(seq))%UInt64(UInt32.max)+1
@@ -424,8 +425,11 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
                     if let selected {cmd += try selected.offer.body()}
                     try data.send(5,FolderFrame.seal(cmd,data.id,false))
                     let result=try FolderFrame.open(data.read(5),data.id,true)
-                    if result != [4] {
-                        try browser.display(result,seq)
+                    shellMove = result == [7]
+                    guard !shellMove || cmd.prefix(2)==[4,2] else {throw W5Error.frame}
+                    guard result != [4] || cmd.prefix(2) != [4,2] else {throw W5Error.frame}
+                    if !shellMove && result != [4] {
+                        try browser.display(result,seq,cmd)
                         try data.beat()
                         c.deadline=data.deadline
                         next=c.usb.now+0.06
@@ -498,7 +502,7 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
                     }
                     if kind==4 && send {try (selected ?? source)?.check()}
                     try beat()
-                    let proof=try [nativePaste ? UInt8(6):kind]+offer.body()+Array(hash.finalize())
+                    let proof=try [shellMove ? UInt8(7):nativePaste ? UInt8(6):kind]+offer.body()+Array(hash.finalize())
                     if send {
                         try data.send(6+offer.count,proof)
                         if kind==4 {panel?.transfer("等候 Windows 確認",active:true)}
@@ -517,7 +521,7 @@ func validDirectAnswer(_ answer:UInt8,route:UInt8,edge:Bool,share:Bool,pending:B
                     }
                     try beat()
                     if kind==4 {
-                        if send {panel?.transfer(nativePaste ? "Windows 暫存已驗證，請確認檔案總管結果":"Windows 已驗證並寫入目的檔")}
+                        if send {panel?.transfer(shellMove ? "暫存已驗證，請在 Windows 確認權限與寫入結果":nativePaste ? "Windows 暫存已驗證，請確認檔案總管結果":"Windows 已驗證並寫入目的檔")}
                         panel?.endProgress()
                         files+=1;pending=nil;source=nil
                     }
